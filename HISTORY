@@ -1,3 +1,4 @@
+2026.12.05. Reflected new specification of zeda-makefile-gen.
 2026.05.27. Added a macro NEUZ_DEF_ACTIVATOR. [neuz_activator]
 2026.05.27. Added methods of nzAxon and nzNeuron for C++. [neuz_neuron, neuz_activator]
 2026.05.27. Relocated __BEGIN_DECLS and __END_DECLS. [neuz_neuron, neuz_activator]
