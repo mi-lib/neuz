@@ -1,3 +1,4 @@
+2026.12.08. Added doc/makefile, doc/dox.conf and example/makeall.sh so that make clean, doc and example work. [doc, example]
 2026.12.08. Modified the makefile of tests to compile and link with neuz-config instead of dzco-config. [test]
 2026.12.08. Added examples xor, xor_cpp, sin, esn, grow, cnn and cpg for the new API, and removed the old examples. [example]
 2026.12.08. Added unit tests of the new API. [test]
