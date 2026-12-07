@@ -1,77 +1,42 @@
-#include <iostream>
+/* a check of compilation by C++. */
 #include <neuz/neuz.h>
-
-double train(nzNet &net, zVec input, zVec output, zVec des, int i1, int i2, int oo, int oa, int on, int ox)
-{
-  zVecSetElemList( input, (double)i1, (double)i2 );
-  zVecSetElemList( des, (double)oo, (double)oa, (double)on, (double)ox );
-  net.propagate( input );
-  net.getOutput( output );
-  net.backpropagate( input, des, nzLossGradSquareSum );
-  return nzLossSquareSum( output, des );
-}
-
-void test(nzNet &net, zVec input, zVec output, int i1, int i2)
-{
-  zVecSetElemList( input, (double)i1, (double)i2 );
-  net.propagate( input );
-  net.getOutput( output );
-  printf( "I1=%g, I2=%g -> OR: %g, AND: %g, NAND: %g, XOR: %g\n", zVecElemNC(input,0), zVecElemNC(input,1), zVecElemNC(output,0), zVecElemNC(output,1), zVecElemNC(output,2), zVecElemNC(output,3) );
-}
-
-#define XOR_ZTK "xor.ztk"
-
-#define N0 2
-#define N1 5
-#define N2 4
-
-#define N_TRAIN 10000
-#define RATE    0.1
 
 int main(int argc, char *argv[])
 {
-  nzNet nn;
-  zVec input, output, des;
-  double l;
-  double rate;
-  int i, n_train;
+  nzNet *net;
+  nzGanglion *in, *h, *out;
+  double u[4][2] = { {0,0}, {0,1}, {1,0}, {1,1} }, t[4] = { 0, 1, 1, 0 };
+  int i, k;
 
   zRandInit();
-
-  n_train = argc > 1 ? atoi( argv[1] ) : N_TRAIN;
-
-  /* read or create network */
-  if( !nn.readZTK( XOR_ZTK ) ){
-    nn.init();
-    nn.addGroup( N0, NULL );
-    nn.addGroup( N1, &nz_activator_sigmoid );
-    nn.addGroup( N2, &nz_activator_sigmoid );
-    nn.connectGroup( 0, 1 );
-    nn.connectGroup( 1, 2 );
+  net = nzNetAlloc( "xor" );
+  in = nzNetAddInput( net, "in", 2, 0, NULL );
+  h = nzNetAddGanglion( net, "h", 8, 0, NULL, "tanh" );
+  out = nzNetAddGanglion( net, "out", 1, 0, NULL, "sigmoid" );
+  nzNetAddNerve( net, in, h, 0, NULL, false, NULL, NULL );
+  nzNetAddNerve( net, nzNetBias(net), h, 0, NULL, false, NULL, NULL );
+  nzNetAddNerve( net, h, out, 0, NULL, false, NULL, NULL );
+  nzNetAddNerve( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
+  nzNetSetLoss( net, out, "squared", NULL );
+  nzNetOpt(net)->rate = 0.05;
+  for( k=0; k<3000; k++ ){
+    for( i=0; i<4; i++ ){
+      nzNetRefresh( net );
+      zTensorElem1NC( nzGanglionY(in), 0 ) = u[i][0];
+      zTensorElem1NC( nzGanglionY(in), 1 ) = u[i][1];
+      zTensorElem1NC( nzGanglionTarget(out), 0 ) = t[i];
+      nzNetUpdate( net );
+      nzNetBackward( net );
+    }
+    nzNetApplyGrad( net );
   }
-  input  = zVecAlloc( nn.inputSize() );
-  output = zVecAlloc( nn.outputSize() );
-  des = zVecAlloc( nn.outputSize() );
-  /* train */
-  for( rate=RATE, i=0; i<n_train; i++, rate*=0.9 ){
-    nn.initGrad();
-    l  = train( nn, input, output, des, 0, 0, 0, 0, 1, 0 );
-    l += train( nn, input, output, des, 1, 0, 1, 0, 1, 1 );
-    l += train( nn, input, output, des, 0, 1, 1, 0, 1, 1 );
-    l += train( nn, input, output, des, 1, 1, 1, 1, 0, 0 );
-    std::cout << i << ' ' << l << std::endl;
-    if( zIsTiny( l ) ) break;
-    nn.trainSDM( RATE );
+  for( i=0; i<4; i++ ){
+    nzNetRefresh( net );
+    zTensorElem1NC( nzGanglionY(in), 0 ) = u[i][0];
+    zTensorElem1NC( nzGanglionY(in), 1 ) = u[i][1];
+    nzNetUpdate( net );
+    printf( "%g xor %g -> %g\n", u[i][0], u[i][1], zTensorElem1NC( nzGanglionY(out), 0 ) );
   }
-
-  test( nn, input, output, 0, 0 );
-  test( nn, input, output, 1, 0 );
-  test( nn, input, output, 0, 1 );
-  test( nn, input, output, 1, 1 );
-
-  nn.writeZTK( XOR_ZTK );
-
-  nn.destroy();
-  zVecFreeAtOnce( 3, input, output, des );
+  nzNetFree( net );
   return 0;
 }

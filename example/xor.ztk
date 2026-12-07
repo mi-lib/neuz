@@ -1,43 +1,39 @@
-[neuz::neuralnetwork]
-neuron: 0 0 nil 0.5095180458
-neuron: 0 1 nil 0.2147240642
-neuron: 1 0 sigmoid -2.679447143
-connect: 0 0 1 0 1.780204383
-connect: 0 1 1 0 1.77842351
-neuron: 1 1 sigmoid 0.8687011304
-connect: 0 0 1 1 -1.214352141
-connect: 0 1 1 1 -1.213468056
-neuron: 1 2 sigmoid -0.839552948
-connect: 0 0 1 2 -0.5474514988
-connect: 0 1 1 2 -0.1848160128
-neuron: 1 3 sigmoid -0.7529306072
-connect: 0 0 1 3 1.702406819
-connect: 0 1 1 3 1.73601348
-neuron: 1 4 sigmoid -1.436926756
-connect: 0 0 1 4 0.9572101081
-connect: 0 1 1 4 0.9559547542
-neuron: 2 0 sigmoid 0.4816947491
-connect: 1 0 2 0 1.054455679
-connect: 1 1 2 0 -2.433408715
-connect: 1 2 2 0 -0.4210190553
-connect: 1 3 2 0 1.863906014
-connect: 1 4 2 0 0.438422268
-neuron: 2 1 sigmoid -1.195587394
-connect: 1 0 2 1 2.012813697
-connect: 1 1 2 1 -1.481494848
-connect: 1 2 2 1 0.3542039123
-connect: 1 3 2 1 -0.68687221
-connect: 1 4 2 1 2.00090595
-neuron: 2 2 sigmoid 1.264684575
-connect: 1 0 2 2 -2.854182131
-connect: 1 1 2 2 2.038312016
-connect: 1 2 2 2 -0.4294442549
-connect: 1 3 2 2 0.3245664275
-connect: 1 4 2 2 -0.6930703488
-neuron: 2 3 sigmoid -0.08334035403
-connect: 1 0 2 3 -3.588635362
-connect: 1 1 2 3 -1.849582547
-connect: 1 2 2 3 -0.6676917513
-connect: 1 3 2 3 2.514425156
-connect: 1 4 2 3 -0.8453614471
+% a network to learn XOR, described only in ASCII.
+% nerves without synapses get new synapses initialized by random numbers.
 
+[neuz::net]
+name: xor
+optimizer: adam
+rate: 0.05
+
+[neuz::ganglion]
+name: in
+type: input
+size: 2
+
+[neuz::ganglion]
+name: h
+size: 8
+func: tanh
+
+[neuz::ganglion]
+name: out
+size: 1
+func: sigmoid
+loss: squared
+
+[neuz::nerve]
+from: in
+to: h
+
+[neuz::nerve]
+from: bias
+to: h
+
+[neuz::nerve]
+from: h
+to: out
+
+[neuz::nerve]
+from: bias
+to: out

@@ -1,3 +1,12 @@
-OBJ=neuz_activator.o \
+OBJ=neuz_misc.o \
+	neuz_func.o \
+	neuz_dyn.o \
 	neuz_loss.o \
-	neuz_neuron.o
+	neuz_opt.o \
+	neuz_net.o \
+	neuz_update.o \
+	neuz_adapt.o \
+	neuz_struct.o \
+	neuz_check.o \
+	neuz_ztk.o \
+	neuz_zbd.o

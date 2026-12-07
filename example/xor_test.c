@@ -1,76 +1,46 @@
+/* batch learning of XOR from a network described in ZTK format, and saving the result. */
 #include <neuz/neuz.h>
 
-double train(nzNet *net, zVec input, zVec output, zVec des, int i1, int i2, int oo, int oa, int on, int ox)
+double u[4][2] = { {0,0}, {0,1}, {1,0}, {1,1} }, t[4] = { 0, 1, 1, 0 };
+
+double run(nzNet *net, int i, bool learn)
 {
-  zVecSetElemList( input, (double)i1, (double)i2 );
-  zVecSetElemList( des, (double)oo, (double)oa, (double)on, (double)ox );
-  nzNetPropagate( net, input );
-  nzNetGetOutput( net, output );
-  nzNetBackPropagate( net, input, des, nzLossGradSquareSum );
-  return nzLossSquareSum( output, des );
+  nzGanglion *in, *out;
+
+  in = nzNetFindGanglion( net, "in" );
+  out = nzNetFindGanglion( net, "out" );
+  nzNetRefresh( net ); /* samples are independent */
+  zTensorElem1NC( nzGanglionY(in), 0 ) = u[i][0];
+  zTensorElem1NC( nzGanglionY(in), 1 ) = u[i][1];
+  zTensorElem1NC( nzGanglionTarget(out), 0 ) = t[i];
+  nzNetUpdate( net );
+  return learn ? nzNetBackward( net ) : nzNetLoss( net );
 }
-
-void test(nzNet *net, zVec input, zVec output, int i1, int i2)
-{
-  zVecSetElemList( input, (double)i1, (double)i2 );
-  nzNetPropagate( net, input );
-  nzNetGetOutput( net, output );
-  printf( "I1=%g, I2=%g -> OR: %g, AND: %g, NAND: %g, XOR: %g\n", zVecElemNC(input,0), zVecElemNC(input,1), zVecElemNC(output,0), zVecElemNC(output,1), zVecElemNC(output,2), zVecElemNC(output,3) );
-}
-
-#define XOR_ZTK "xor.ztk"
-
-#define N0 2
-#define N1 5
-#define N2 4
-
-#define N_TRAIN 10000
-#define RATE    0.1
 
 int main(int argc, char *argv[])
 {
-  nzNet nn;
-  zVec input, output, des;
+  nzNet *net, *net2;
+  int i, k;
   double l;
-  double rate;
-  int i, n_train;
 
   zRandInit();
-
-  n_train = argc > 1 ? atoi( argv[1] ) : N_TRAIN;
-
-  /* read or create network */
-  if( !nzNetReadZTK( &nn, XOR_ZTK ) ){
-    nzNetInit( &nn );
-    nzNetAddGroupSetActivator( &nn, N0, NULL );
-    nzNetAddGroupSetActivator( &nn, N1, &nz_activator_sigmoid );
-    nzNetAddGroupSetActivator( &nn, N2, &nz_activator_sigmoid );
-    nzNetConnectGroup( &nn, 0, 1 );
-    nzNetConnectGroup( &nn, 1, 2 );
+  if( !( net = nzNetReadZTK( argc > 1 ? argv[1] : "xor.ztk" ) ) ) return EXIT_FAILURE;
+  for( k=0; k<3000; k++ ){
+    for( l=0, i=0; i<4; i++ ) l += run( net, i, true );
+    nzNetApplyGrad( net ); /* the mean gradient over the batch */
+    if( k % 500 == 0 ) printf( "epoch %d: loss = %g\n", k, l );
   }
-  input  = zVecAlloc( nzNetInputSize(&nn) );
-  output = zVecAlloc( nzNetOutputSize(&nn) );
-  des = zVecAlloc( nzNetOutputSize(&nn) );
-  /* train */
-  for( rate=RATE, i=0; i<n_train; i++, rate*=0.9 ){
-    nzNetInitGrad( &nn );
-    l  = train( &nn, input, output, des, 0, 0, 0, 0, 1, 0 );
-    l += train( &nn, input, output, des, 1, 0, 1, 0, 1, 1 );
-    l += train( &nn, input, output, des, 0, 1, 1, 0, 1, 1 );
-    l += train( &nn, input, output, des, 1, 1, 1, 1, 0, 0 );
-    printf( "%03d %.10g\n", i, l );
-    if( zIsTiny( l ) ) break;
-    nzNetTrainSDM( &nn, RATE );
+  for( i=0; i<4; i++ ){
+    run( net, i, false );
+    printf( "%g xor %g -> %g\n", u[i][0], u[i][1], zTensorElem1NC( nzGanglionY(nzNetFindGanglion(net,"out")), 0 ) );
   }
-
-  test( &nn, input, output, 0, 0 );
-  test( &nn, input, output, 1, 0 );
-  test( &nn, input, output, 0, 1 );
-  test( &nn, input, output, 1, 1 );
-
-  nzNetWriteZTK( &nn, XOR_ZTK );
-
-  nzNetDestroy( &nn );
-  zVecFreeAtOnce( 3, input, output, des );
-  return 0;
+  /* save the learned network in ZTK and binary formats, and read them again */
+  nzNetWriteZTK( net, "xor_learned.ztk", 0 );
+  nzNetWriteZBD( net, "xor_learned.zbd", NZ_SAVE_LEARNING );
+  net2 = nzNetReadZBD( "xor_learned.zbd" );
+  for( l=0, i=0; i<4; i++ ) l += run( net2, i, false );
+  printf( "loss of the network read from the binary file = %g\n", l );
+  nzNetFree( net );
+  nzNetFree( net2 );
+  return EXIT_SUCCESS;
 }

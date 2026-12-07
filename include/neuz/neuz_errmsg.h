@@ -11,22 +11,44 @@
 
 /* NOTE: never include this header file in user programs. */
 
-__BEGIN_DECLS
-
 /* error messages */
 
-#define NEUZ_ERR_UNKNOWN_ACTIVATOR "unknown activator type: %s"
-
-#define NEUZ_ERR_GROUP_NOT_FOUND "neuron group %d not found"
-
-#define NEUZ_ERR_NEURON_NOT_FOUND "neuron %d:%d not found"
+#define NZ_ERR_UNKNOWN_FUNC        "unknown output function: %s"
+#define NZ_ERR_UNKNOWN_DYN         "unknown dynamics: %s"
+#define NZ_ERR_UNKNOWN_LOSS        "unknown loss function: %s"
+#define NZ_ERR_UNKNOWN_OPT         "unknown optimizer: %s"
+#define NZ_ERR_UNKNOWN_SCHED       "unknown learning-rate schedule: %s"
+#define NZ_ERR_DUP_NAME            "duplicate name: %s"
+#define NZ_ERR_RESERVED_NAME       "reserved name or character: %s"
+#define NZ_ERR_NO_NAME             "a ganglion needs a name"
+#define NZ_ERR_GANGLION_NOT_FOUND  "ganglion not found: %s"
+#define NZ_ERR_SYNAPSE_NOT_FOUND   "synapse not found: %s"
+#define NZ_ERR_NERVE_NOT_FOUND     "nerve not found: %s"
+#define NZ_ERR_NEURON_NOT_FOUND    "neuron %d not found in %s"
+#define NZ_ERR_INVALID_SIZE        "invalid size %d"
+#define NZ_ERR_INVALID_DELAY       "invalid delay %d"
+#define NZ_ERR_INVALID_DT          "invalid time step %g"
+#define NZ_ERR_SHAPE_MISMATCH      "shape mismatch between %s and %s"
+#define NZ_ERR_SYNAPSE_SHAPE       "synapse %s has an inconsistent shape"
+#define NZ_ERR_ALGEBRAIC_LOOP      "algebraic loop through %s (every loop needs a delay)"
+#define NZ_ERR_NERVE_TO_SOURCE     "a nerve cannot enter an input or a constant ganglion %s"
+#define NZ_ERR_LOCKED              "capacity is locked; %s is not allowed"
+#define NZ_ERR_CAPACITY            "capacity of %s is not enough"
+#define NZ_ERR_RLS_CONDITION       "RLS cannot be attached to %s: %s"
+#define NZ_ERR_LOSS_SOURCE         "a loss cannot be attached to an input or a constant ganglion %s"
+#define NZ_ERR_SYNAPSE_IN_USE      "synapse %s is still referred by a nerve"
+#define NZ_ERR_GANGLION_IN_USE     "ganglion %s is still connected by a nerve"
+#define NZ_ERR_ZTK_KEY             "invalid value of key %s in %s"
+#define NZ_ERR_ZTK_OVERRIDE        "inconsistent override of %s"
+#define NZ_ERR_ZBD_FORMAT          "invalid neuZ binary file: %s"
+#define NZ_ERR_ZBD_VERSION         "unsupported version %d of neuZ binary file"
+#define NZ_ERR_ZBD_RECORD          "record not found in neuZ binary file: %s"
+#define NZ_ERR_CONV_SHAPE          "shape of %s does not match the convolution of %s"
+#define NZ_ERR_CONV_SPATIAL        "convolution needs spatial axes: %s"
+#define NZ_ERR_TOO_MANY_STATES     "dynamics %s has too many internal states"
 
 /* warning messages */
 
-#define NEUZ_WARN_GROUP_MISMATCH_SIZ "size mismatch between a neuron group (%d) and a vector (%d)"
-
-#define NEUZ_WARN_NET_TOOFEWLAYER "cannot apply backpropagation to a two-or-less-layered network."
-
-__END_DECLS
+#define NZ_WARN_GRADCHECK_KINK     "a kink is found at an element of %s; excluded from the gradient check"
 
 #endif /* __NEUZ_ERRMSG_H__ */

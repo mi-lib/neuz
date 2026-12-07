@@ -1,9 +1,8 @@
-INCLUDE=`dzco-config -I`
-LIB=`dzco-config -L`
-LINK=`dzco-config -l`
+NEUZ_CFLAGS=`neuz-config --cflags`
+LINK=`neuz-config -l`
 
 CC=gcc
-CFLAGS=-ansi -Wall -O3 $(LIB) $(INCLUDE) -funroll-loops
+CFLAGS=-ansi -Wall -O3 -funroll-loops ${NEUZ_CFLAGS}
 
 %: %.c
 	@$(CC) $(CFLAGS) -o $@ $< $(LINK)
