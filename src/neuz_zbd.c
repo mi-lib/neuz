@@ -73,19 +73,20 @@ static bool _nzNetFWriteZBDNet(zBinFile *bf, const nzNet *net, int flags)
 {
   return _nzZBDWriteStr( bf, zNamePtr(net) ) &&
          zBinFileDoubleFWrite( bf, net->dt ) == 1 &&
-         zBinFileIntFWrite( bf, net->bptt_k ) == 1 &&
-         zBinFileIntFWrite( bf, net->bptt_h ) == 1 &&
-         zBinFileIntFWrite( bf, net->opt.type ) == 1 &&
-         zBinFileDoubleFWrite( bf, net->opt.rate ) == 1 &&
-         zBinFileDoubleFWrite( bf, net->opt.momentum ) == 1 &&
-         zBinFileDoubleFWrite( bf, net->opt.beta1 ) == 1 &&
-         zBinFileDoubleFWrite( bf, net->opt.beta2 ) == 1 &&
-         zBinFileDoubleFWrite( bf, net->opt.eps ) == 1 &&
-         zBinFileDoubleFWrite( bf, net->opt.decay ) == 1 &&
-         zBinFileDoubleFWrite( bf, net->opt.clip ) == 1 &&
-         zBinFileIntFWrite( bf, net->opt.sched ) == 1 &&
-         zBinFileDoubleArrayFWrite( bf, net->opt.sched_prm, 2 ) == 2 &&
-         zBinFileIntFWrite( bf, flags & NZ_SAVE_LEARNING ? net->opt.step : 0 ) == 1;
+         zBinFileIntFWrite( bf, net->trainer.bptt_k ) == 1 &&
+         zBinFileIntFWrite( bf, net->trainer.bptt_h ) == 1 &&
+         zBinFileIntFWrite( bf, net->trainer.type ) == 1 &&
+         zBinFileDoubleFWrite( bf, net->trainer.rate ) == 1 &&
+         zBinFileDoubleFWrite( bf, net->trainer.momentum ) == 1 &&
+         zBinFileDoubleFWrite( bf, net->trainer.beta1 ) == 1 &&
+         zBinFileDoubleFWrite( bf, net->trainer.beta2 ) == 1 &&
+         zBinFileDoubleFWrite( bf, net->trainer.eps ) == 1 &&
+         zBinFileDoubleFWrite( bf, net->trainer.decay ) == 1 &&
+         zBinFileDoubleFWrite( bf, net->trainer.clip ) == 1 &&
+         zBinFileIntFWrite( bf, net->trainer.sched ) == 1 &&
+         zBinFileDoubleArrayFWrite( bf, net->trainer.sched_prm, 2 ) == 2 &&
+         zBinFileIntFWrite( bf, net->trainer.dropout_period ) == 1 &&
+         zBinFileIntFWrite( bf, flags & NZ_SAVE_LEARNING ? net->trainer.step : 0 ) == 1;
 }
 
 /* write a ganglion. */
@@ -98,12 +99,14 @@ static bool _nzGanglionFWriteZBD(zBinFile *bf, const nzGanglion *g)
       zBinFileIntFWrite( bf, g->type ) < 1 ||
       zBinFileIntFWrite( bf, g->z->rank ) < 1 ||
       zBinFileIntArrayFWrite( bf, g->z->shape, g->z->rank ) < (size_t)g->z->rank ||
-      !_nzZBDWriteStr( bf, g->func->typestr ) ||
-      !_nzZBDWriteDoubles( bf, g->func_prm, g->func->prm_num ) ||
-      !_nzZBDWriteStr( bf, g->dyn ? g->dyn->typestr : NULL ) ||
-      !_nzZBDWriteDoubles( bf, g->dyn_prm, g->dyn ? g->dyn->prm_num : 0 ) ||
-      !_nzZBDWriteStr( bf, g->loss ? g->loss->typestr : NULL ) ||
-      !_nzZBDWriteDoubles( bf, g->loss_prm, g->loss ? g->loss->prm_num : 0 ) ||
+      !_nzZBDWriteStr( bf, nzFuncTypeStr( &g->func ) ) ||
+      !_nzZBDWriteDoubles( bf, g->func.prm, nzFuncPrmNum( &g->func ) ) ||
+      !_nzZBDWriteStr( bf, !nzDynIsNone( &g->dyn ) ? nzDynTypeStr( &g->dyn ) : NULL ) ||
+      !_nzZBDWriteDoubles( bf, g->dyn.prm, !nzDynIsNone( &g->dyn ) ? nzDynPrmNum( &g->dyn ) : 0 ) ||
+      !_nzZBDWriteStr( bf, !nzLossIsNone( &g->loss ) ? nzLossTypeStr( &g->loss ) : NULL ) ||
+      !_nzZBDWriteDoubles( bf, g->loss.prm, !nzLossIsNone( &g->loss ) ? nzLossPrmNum( &g->loss ) : 0 ) ||
+      zBinFileDoubleFWrite( bf, g->dropout ) < 1 ||
+      zBinFileIntFWrite( bf, g->dropout_unit ) < 1 ||
       zBinFileIntFWrite( bf, g->rls ? 1 : 0 ) < 1 ) return false;
   if( g->rls && ( zBinFileDoubleFWrite( bf, g->rls->lambda ) < 1 || zBinFileDoubleFWrite( bf, g->rls->delta ) < 1 ) )
     return false;
@@ -229,22 +232,23 @@ static nzNet *_nzNetFReadZBDNet(zBinFile *bf)
   if( !_nzZBDReadStr( bf, name, BUFSIZ ) ||
       !( net = nzNetAlloc( name[0] ? name : NULL ) ) ) return NULL;
   if( zBinFileDoubleFRead( bf, &net->dt ) == 1 &&
-      zBinFileIntFRead( bf, &net->bptt_k ) == 1 &&
-      zBinFileIntFRead( bf, &net->bptt_h ) == 1 &&
-      zBinFileIntFRead( bf, &net->opt.type ) == 1 &&
-      zBinFileDoubleFRead( bf, &net->opt.rate ) == 1 &&
-      zBinFileDoubleFRead( bf, &net->opt.momentum ) == 1 &&
-      zBinFileDoubleFRead( bf, &net->opt.beta1 ) == 1 &&
-      zBinFileDoubleFRead( bf, &net->opt.beta2 ) == 1 &&
-      zBinFileDoubleFRead( bf, &net->opt.eps ) == 1 &&
-      zBinFileDoubleFRead( bf, &net->opt.decay ) == 1 &&
-      zBinFileDoubleFRead( bf, &net->opt.clip ) == 1 &&
-      zBinFileIntFRead( bf, &net->opt.sched ) == 1 &&
-      zBinFileDoubleArrayFRead( bf, net->opt.sched_prm, 2 ) == 2 &&
-      zBinFileIntFRead( bf, &net->opt.step ) == 1 &&
-      net->dt > 0 && net->bptt_k >= 1 && net->bptt_h >= 1 &&
-      net->opt.type >= NZ_OPT_SGD && net->opt.type <= NZ_OPT_ADAM &&
-      net->opt.sched >= NZ_SCHED_CONST && net->opt.sched <= NZ_SCHED_EXP ) return net;
+      zBinFileIntFRead( bf, &net->trainer.bptt_k ) == 1 &&
+      zBinFileIntFRead( bf, &net->trainer.bptt_h ) == 1 &&
+      zBinFileIntFRead( bf, &net->trainer.type ) == 1 &&
+      zBinFileDoubleFRead( bf, &net->trainer.rate ) == 1 &&
+      zBinFileDoubleFRead( bf, &net->trainer.momentum ) == 1 &&
+      zBinFileDoubleFRead( bf, &net->trainer.beta1 ) == 1 &&
+      zBinFileDoubleFRead( bf, &net->trainer.beta2 ) == 1 &&
+      zBinFileDoubleFRead( bf, &net->trainer.eps ) == 1 &&
+      zBinFileDoubleFRead( bf, &net->trainer.decay ) == 1 &&
+      zBinFileDoubleFRead( bf, &net->trainer.clip ) == 1 &&
+      zBinFileIntFRead( bf, &net->trainer.sched ) == 1 &&
+      zBinFileDoubleArrayFRead( bf, net->trainer.sched_prm, 2 ) == 2 &&
+      zBinFileIntFRead( bf, &net->trainer.dropout_period ) == 1 &&
+      zBinFileIntFRead( bf, &net->trainer.step ) == 1 && net->trainer.dropout_period >= 1 &&
+      net->dt > 0 && net->trainer.bptt_k >= 1 && net->trainer.bptt_h >= 1 &&
+      net->trainer.type >= NZ_TRAIN_SGD && net->trainer.type <= NZ_TRAIN_ADAM &&
+      net->trainer.sched >= NZ_TRAIN_SCHED_CONST && net->trainer.sched <= NZ_TRAIN_SCHED_EXP ) return net;
   nzNetFree( net );
   return NULL;
 }
@@ -253,8 +257,8 @@ static nzNet *_nzNetFReadZBDNet(zBinFile *bf)
 static bool _nzGanglionFReadZBD(zBinFile *bf, nzNet *net)
 {
   char name[BUFSIZ], fname[BUFSIZ], dname[BUFSIZ], lname[BUFSIZ];
-  double fprm[NZ_FUNC_PRM_NUM], dprm[NZ_DYN_PRM_MAX], lprm[NZ_LOSS_PRM_NUM], lambda, delta;
-  int type, rank, *shape = NULL, rls, n, i;
+  double fprm[NZ_FUNC_PRM_NUM], dprm[NZ_DYN_PRM_MAX], lprm[NZ_LOSS_PRM_NUM], lambda, delta, dropout;
+  int type, rank, *shape = NULL, rls, unit, n, i;
   nzGanglion *g;
   bool ret = false;
 
@@ -273,6 +277,9 @@ static bool _nzGanglionFReadZBD(zBinFile *bf, nzNet *net)
       !_nzZBDReadStr( bf, fname, BUFSIZ ) || !_nzZBDReadDoubles( bf, fprm, NZ_FUNC_PRM_NUM ) ||
       !_nzZBDReadStr( bf, dname, BUFSIZ ) || !_nzZBDReadDoubles( bf, dprm, NZ_DYN_PRM_MAX ) ||
       !_nzZBDReadStr( bf, lname, BUFSIZ ) || !_nzZBDReadDoubles( bf, lprm, NZ_LOSS_PRM_NUM ) ||
+      zBinFileDoubleFRead( bf, &dropout ) < 1 || zBinFileIntFRead( bf, &unit ) < 1 ||
+      !( dropout >= 0 && dropout < 1 ) || unit < NZ_DROPOUT_ELEM || unit > NZ_DROPOUT_GANGLION ||
+      ( dropout > 0 && type != NZ_GANGLION_NORMAL ) ||
       zBinFileIntFRead( bf, &rls ) < 1 ) goto TERMINATE;
   if( rls && ( zBinFileDoubleFRead( bf, &lambda ) < 1 || zBinFileDoubleFRead( bf, &delta ) < 1 ) ) goto TERMINATE;
   if( !( g = _nzNetAddGanglion( net, name, type, shape[0], rank-1, shape+1, NULL ) ) ||
@@ -280,6 +287,8 @@ static bool _nzGanglionFReadZBD(zBinFile *bf, nzNet *net)
       ( dname[0] && !_nzGanglionSetDyn( g, dname, dprm ) ) ||
       ( lname[0] && !_nzGanglionSetLoss( g, lname, lprm ) ) ||
       ( rls && !_nzGanglionSetRLS( g, lambda, delta ) ) ) goto TERMINATE;
+  g->dropout = dropout;
+  g->dropout_unit = unit;
   n = nzGanglionNeuronNum(g);
   if( zBinFileIntArrayFRead( bf, zIndexBufNC(g->id), n ) < (size_t)n ||
       zBinFileIntFRead( bf, &g->id_next ) < 1 ||
@@ -361,7 +370,7 @@ static bool _nzNerveFReadZBD(zBinFile *bf, nzNet *net)
     if( zBinFileIntArrayFRead( bf, ksize, 3*nsp ) < (size_t)(3*nsp) ) goto TERMINATE;
   } else
   if( type != NZ_NERVE_DENSE ) return false;
-  ret = _nzNetAddNerve( net, type, gs, gd, delay, ksize, ksize ? ksize+nsp : NULL, ksize ? ksize+2*nsp : NULL,
+  ret = _nzNetConnectGanglia( net, type, gs, gd, delay, ksize, ksize ? ksize+nsp : NULL, ksize ? ksize+2*nsp : NULL,
     syn, transpose ? true : false, name[0] ? name : NULL, NULL ) != NULL;
  TERMINATE:
   zFree( ksize );
@@ -380,7 +389,7 @@ static bool _nzNetFReadZBDRecord(zBinFile *bf, nzNet *net)
   *item++ = '\0';
   if( ( g = nzNetFindGanglion( net, name ) ) ){
     if( strcmp( item, "lossweight" ) == 0 ){
-      if( !g->loss ) return false;
+      if( !nzGanglionHasLoss( g ) ) return false;
       if( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->shape, g->z->capacity ) ) ) return false;
       t = g->loss_weight;
     } else

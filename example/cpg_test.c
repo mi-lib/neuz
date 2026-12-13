@@ -14,11 +14,11 @@ int main(int argc, char *argv[])
   nzNetSetDyn( net, cpg, "matsuoka", NULL );
   nzNetSetDT( net, 0.005 );
   /* mutual inhibition */
-  w = nzSynapseW( nzNetAddNerve( net, cpg, cpg, 0, NULL, false, NULL, "inhibition" )->syn );
+  w = nzSynapseW( nzNetConnectGanglia( net, cpg, cpg, 0, NULL, false, NULL, "inhibition" )->syn );
   zTensorElem2NC( w, 0, 0 ) = zTensorElem2NC( w, 1, 1 ) = 0;
   zTensorElem2NC( w, 0, 1 ) = zTensorElem2NC( w, 1, 0 ) = -2.0;
   /* tonic input */
-  w = nzSynapseW( nzNetAddNerve( net, nzNetBias(net), cpg, 0, NULL, false, NULL, "tonic" )->syn );
+  w = nzSynapseW( nzNetConnectGanglia( net, nzNetBias(net), cpg, 0, NULL, false, NULL, "tonic" )->syn );
   zTensorElem2NC( w, 0, 0 ) = zTensorElem2NC( w, 1, 0 ) = 1.0;
   nzNetRefresh( net );
   zTensorElem2NC( nzGanglionX(cpg), 0, 0 ) = 0.1; /* break the symmetry */

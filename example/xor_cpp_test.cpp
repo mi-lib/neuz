@@ -13,12 +13,12 @@ int main(int argc, char *argv[])
   in = nzNetAddInput( net, "in", 2, 0, NULL );
   h = nzNetAddGanglion( net, "h", 8, 0, NULL, "tanh" );
   out = nzNetAddGanglion( net, "out", 1, 0, NULL, "sigmoid" );
-  nzNetAddNerve( net, in, h, 0, NULL, false, NULL, NULL );
-  nzNetAddNerve( net, nzNetBias(net), h, 0, NULL, false, NULL, NULL );
-  nzNetAddNerve( net, h, out, 0, NULL, false, NULL, NULL );
-  nzNetAddNerve( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, in, h, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, nzNetBias(net), h, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, out, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
   nzNetSetLoss( net, out, "squared", NULL );
-  nzNetOpt(net)->rate = 0.05;
+  nzNetTrainer(net)->rate = 0.05;
   for( k=0; k<3000; k++ ){
     for( i=0; i<4; i++ ){
       nzNetRefresh( net );

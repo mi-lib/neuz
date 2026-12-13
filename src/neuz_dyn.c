@@ -174,48 +174,59 @@ const nzDynCom *nzDynQuery(const char *name)
   return NULL;
 }
 
+/* set dynamics with parameters. */
+nzDyn *nzDynSet(nzDyn *dyn, const nzDynCom *com, const double *prm)
+{
+  int i;
+
+  dyn->com = com;
+  for( i=0; i<NZ_DYN_PRM_MAX; i++ )
+    dyn->prm[i] = !com ? 0 : prm && i < com->prm_num ? prm[i] : com->prm_default[i];
+  return dyn;
+}
+
 /* number of Euler substeps. */
-int nzDynSubstepNum(const nzDynCom *dyn, const double *prm, double dt)
+int nzDynSubstepNum(const nzDyn *dyn, double dt)
 {
   int n;
 
-  n = (int)ceil( dt / dyn->dtmax( prm ) - zTOL );
+  n = (int)ceil( dt / dyn->com->dtmax( dyn->prm ) - zTOL );
   return n < 1 ? 1 : n;
 }
 
 /* size of the work array. */
-int nzDynWorkSize(const nzDynCom *dyn, const double *prm, double dt)
+int nzDynWorkSize(const nzDyn *dyn, double dt)
 {
-  return ( nzDynSubstepNum( dyn, prm, dt ) + 4 ) * dyn->state_num + dyn->state_num * dyn->state_num;
+  return ( nzDynSubstepNum( dyn, dt ) + 4 ) * dyn->com->state_num + dyn->com->state_num * dyn->com->state_num;
 }
 
 /* one time step of dynamics. */
-void nzDynStep(const nzDynCom *dyn, const double *prm, const double *x, double z, double dt, double *xn)
+void nzDynStep(const nzDyn *dyn, const double *x, double z, double dt, double *xn)
 {
   double dx[NZ_DYN_STATE_MAX], h;
   int i, j, n;
 
-  n = nzDynSubstepNum( dyn, prm, dt );
+  n = nzDynSubstepNum( dyn, dt );
   h = dt / n;
-  if( xn != x ) memcpy( xn, x, sizeof(double)*dyn->state_num );
+  if( xn != x ) memcpy( xn, x, sizeof(double)*dyn->com->state_num );
   for( i=0; i<n; i++ ){
-    dyn->f( xn, z, dx, prm );
-    for( j=0; j<dyn->state_num; j++ ) xn[j] += h * dx[j];
+    dyn->com->f( xn, z, dx, dyn->prm );
+    for( j=0; j<dyn->com->state_num; j++ ) xn[j] += h * dx[j];
   }
 }
 
 /* states at the substeps are stored in the work array. */
-static int _nzDynSubsteps(const nzDynCom *dyn, const double *prm, const double *x, double z, double dt, double *work, double *h)
+static int _nzDynSubsteps(const nzDyn *dyn, const double *x, double z, double dt, double *work, double *h)
 {
   double dx[NZ_DYN_STATE_MAX];
   int i, j, n, k;
 
-  k = dyn->state_num;
-  n = nzDynSubstepNum( dyn, prm, dt );
+  k = dyn->com->state_num;
+  n = nzDynSubstepNum( dyn, dt );
   *h = dt / n;
   memcpy( work, x, sizeof(double)*k );
   for( i=0; i<n; i++ ){
-    dyn->f( work+i*k, z, dx, prm );
+    dyn->com->f( work+i*k, z, dx, dyn->prm );
     for( j=0; j<k; j++ ) work[(i+1)*k+j] = work[i*k+j] + *h * dx[j];
   }
   return n;
@@ -223,20 +234,20 @@ static int _nzDynSubsteps(const nzDynCom *dyn, const double *prm, const double *
 
 /* vector-Jacobian product of a time step. */
 /* x_{s+1} = x_s + h f(x_s, z) gives g_s = g_{s+1} + h (df/dx)^T g_{s+1} and gz += h (df/dz)^T g_{s+1}. */
-void nzDynStepVJP(const nzDynCom *dyn, const double *prm, const double *x, double z, double dt, const double *gxn, double *gx, double *gz, double *work)
+void nzDynStepVJP(const nzDyn *dyn, const double *x, double z, double dt, const double *gxn, double *gx, double *gz, double *work)
 {
   double h, *jx, *jz, *g, *gn;
   int i, j, l, n, k;
 
-  k = dyn->state_num;
-  n = _nzDynSubsteps( dyn, prm, x, z, dt, work, &h );
+  k = dyn->com->state_num;
+  n = _nzDynSubsteps( dyn, x, z, dt, work, &h );
   jx = work + (n+1)*k;
   jz = jx + k*k;
   g = jz + k;
   gn = g + k;
   memcpy( gn, gxn, sizeof(double)*k );
   for( i=n-1; i>=0; i-- ){
-    dyn->jac( work+i*k, z, jx, jz, prm );
+    dyn->com->jac( work+i*k, z, jx, jz, dyn->prm );
     for( j=0; j<k; j++ ){
       g[j] = gn[j];
       for( l=0; l<k; l++ ) g[j] += h * jx[l*k+j] * gn[l];
@@ -248,20 +259,20 @@ void nzDynStepVJP(const nzDynCom *dyn, const double *prm, const double *x, doubl
 }
 
 /* Jacobian-vector product of a time step. */
-void nzDynStepJVP(const nzDynCom *dyn, const double *prm, const double *x, double z, double dt, const double *dx, double dz, double *dxn, double *work)
+void nzDynStepJVP(const nzDyn *dyn, const double *x, double z, double dt, const double *dx, double dz, double *dxn, double *work)
 {
   double h, *jx, *jz, *d, *dn;
   int i, j, l, n, k;
 
-  k = dyn->state_num;
-  n = _nzDynSubsteps( dyn, prm, x, z, dt, work, &h );
+  k = dyn->com->state_num;
+  n = _nzDynSubsteps( dyn, x, z, dt, work, &h );
   jx = work + (n+1)*k;
   jz = jx + k*k;
   d = jz + k;
   dn = d + k;
   memcpy( d, dx, sizeof(double)*k );
   for( i=0; i<n; i++ ){
-    dyn->jac( work+i*k, z, jx, jz, prm );
+    dyn->com->jac( work+i*k, z, jx, jz, dyn->prm );
     for( j=0; j<k; j++ ){
       dn[j] = d[j] + h * jz[j] * dz;
       for( l=0; l<k; l++ ) dn[j] += h * jx[j*k+l] * d[l];
@@ -273,8 +284,7 @@ void nzDynStepJVP(const nzDynCom *dyn, const double *prm, const double *x, doubl
 
 /* data for numerical differentiation of a time step along a direction. */
 typedef struct{
-  const nzDynCom *dyn;
-  const double *prm;
+  const nzDyn *dyn;
   const double *x, *dx;
   double z, dz, dt;
   int i;
@@ -286,13 +296,13 @@ static double _nzDynDiffEval(double e, void *data)
   double xt[NZ_DYN_STATE_MAX];
   int j;
 
-  for( j=0; j<d->dyn->state_num; j++ ) xt[j] = d->x[j] + e * d->dx[j];
-  nzDynStep( d->dyn, d->prm, xt, d->z + e * d->dz, d->dt, xt );
+  for( j=0; j<d->dyn->com->state_num; j++ ) xt[j] = d->x[j] + e * d->dx[j];
+  nzDynStep( d->dyn, xt, d->z + e * d->dz, d->dt, xt );
   return xt[d->i];
 }
 
 /* check the consistency of the vector-Jacobian and Jacobian-vector products of dynamics. */
-bool nzDynDotTest(const nzDynCom *dyn, const double *prm, double dt, double tol)
+bool nzDynDotTest(const nzDyn *dyn, double dt, double tol)
 {
   double x[NZ_DYN_STATE_MAX], u[NZ_DYN_STATE_MAX], v[NZ_DYN_STATE_MAX], gx[NZ_DYN_STATE_MAX], jv[NZ_DYN_STATE_MAX];
   double z, dz, gz = 0, d1 = 0, d2, err, nd, *work;
@@ -300,10 +310,9 @@ bool nzDynDotTest(const nzDynCom *dyn, const double *prm, double dt, double tol)
   bool ret = true;
   int i, k;
 
-  if( !prm ) prm = dyn->prm_default;
-  k = dyn->state_num;
-  if( !( work = zAlloc( double, nzDynWorkSize( dyn, prm, dt ) ) ) ) return false;
-  dyn->init( x, prm );
+  k = dyn->com->state_num;
+  if( !( work = zAlloc( double, nzDynWorkSize( dyn, dt ) ) ) ) return false;
+  dyn->com->init( x, dyn->prm );
   for( i=0; i<k; i++ ){
     x[i] += zRandF( -0.1, 0.1 ) * ( 1 + fabs( x[i] ) ) * ( i == 0 ? 1 : 0.1 );
     u[i] = zRandF( -1, 1 );
@@ -312,14 +321,14 @@ bool nzDynDotTest(const nzDynCom *dyn, const double *prm, double dt, double tol)
   }
   z = zRandF( -1, 1 );
   dz = zRandF( -1, 1 );
-  nzDynStepVJP( dyn, prm, x, z, dt, u, gx, &gz, work );
-  nzDynStepJVP( dyn, prm, x, z, dt, v, dz, jv, work );
+  nzDynStepVJP( dyn, x, z, dt, u, gx, &gz, work );
+  nzDynStepJVP( dyn, x, z, dt, v, dz, jv, work );
   for( d2=gz*dz, i=0; i<k; i++ ){
     d1 += u[i] * jv[i];
     d2 += gx[i] * v[i];
   }
   if( fabs( d1 - d2 ) > tol * ( 1 + fabs( d1 ) ) ) ret = false;
-  data.dyn = dyn; data.prm = prm; data.x = x; data.dx = v; data.z = z; data.dz = dz; data.dt = dt;
+  data.dyn = dyn; data.x = x; data.dx = v; data.z = z; data.dz = dz; data.dt = dt;
   for( i=0; i<k; i++ ){
     data.i = i;
     if( nzDiffHasKink( _nzDynDiffEval, &data, 0, 1.0e-4, 1.0e-3 ) ) continue;

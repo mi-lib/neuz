@@ -9,7 +9,7 @@
 #ifndef __NEUZ_NET_H__
 #define __NEUZ_NET_H__
 
-#include <neuz/neuz_opt.h>
+#include <neuz/neuz_trainer.h>
 
 __BEGIN_DECLS
 
@@ -26,7 +26,7 @@ __BEGIN_DECLS
  * \a rate_scale multiplies the learning rate (0 to freeze the weights).
  * The members are not supposed to be modified directly except the values of the weights.
  */
-typedef struct{
+ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzSynapse ){
   Z_NAMED_CLASS;
   zTensor w;
   zTensor g;
@@ -35,7 +35,7 @@ typedef struct{
   int _ref;   /* number of nerves referring the synapse */
   bool _rls;  /* the weights are updated by RLS */
   int _mark;  /* mark for structural change */
-} nzSynapse;
+};
 
 #define nzSynapseW(s)              (s)->w
 #define nzSynapseRateScale(s)      (s)->rate_scale
@@ -70,8 +70,15 @@ enum{
 /*! \brief the name of the constant ganglion for biases, which every network has. */
 #define NZ_BIAS_NAME "bias"
 
-typedef struct _nzNerve nzNerve;
-typedef struct _nzRLS nzRLS;
+/*! \brief units of dropout. */
+enum{
+  NZ_DROPOUT_ELEM = 0, /*!< each element */
+  NZ_DROPOUT_NEURON,   /*!< each neuron at all spatial positions together */
+  NZ_DROPOUT_GANGLION, /*!< the whole ganglion */
+};
+
+ZDECL_STRUCT( nzNerve );
+ZDECL_STRUCT( nzRLS );
 
 /*! \struct nzGanglion
  * \brief ganglion, namely, a group of neurons.
@@ -84,21 +91,21 @@ typedef struct _nzRLS nzRLS;
  * A ganglion with dynamics has internal states \a x of the shape (state, neuron, spatial axes...), and
  * outputs y = F(x_0), so that it works as a delay in a loop.
  * A loss can be attached to a ganglion with the targets \a target.
+ * \a dropout is the rate of dropout by the unit \a dropout_unit (see nzNetSetDropout()).
  * The members are not supposed to be accessed directly; use the macros and functions.
  */
-typedef struct{
+ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
   Z_NAMED_CLASS;
   int type;
   zTensor z, y;
   zTensor target, loss_weight;
-  const nzFuncCom *func;
-  double func_prm[NZ_FUNC_PRM_NUM];
-  const nzDynCom *dyn;
-  double dyn_prm[NZ_DYN_PRM_MAX];
+  nzFunc func;
+  nzDyn dyn;
   zTensor x;
-  const nzLossCom *loss;
-  double loss_prm[NZ_LOSS_PRM_NUM];
+  nzLoss loss;
   nzRLS *rls;
+  double dropout;
+  int dropout_unit;
   zIndex id;        /* IDs of neurons */
   zIndex disabled;  /* flags of disabled neurons */
   int id_next;      /* ID to be issued next */
@@ -112,12 +119,18 @@ typedef struct{
   nzNerve **_in;     /* incoming nerves */
   int _in_num;
   int _order;        /* index in the topological order */
-} nzGanglion;
+  zTensor _mask;     /* mask of dropout */
+  zTensorRing _mh;   /* history of masks of dropout in a window of BPTT */
+  zTensor _y0;       /* outputs before dropout (workspace) */
+};
 
 #define nzGanglionType(g)       (g)->type
 #define nzGanglionZ(g)          (g)->z
 #define nzGanglionY(g)          (g)->y
 #define nzGanglionX(g)          (g)->x
+#define nzGanglionFunc(g)       ( &(g)->func )
+#define nzGanglionDyn(g)        ( &(g)->dyn )
+#define nzGanglionLoss(g)       ( &(g)->loss )
 #define nzGanglionTarget(g)     (g)->target
 #define nzGanglionLossWeight(g) (g)->loss_weight
 #define nzGanglionNeuronNum(g)  zTensorShape( (g)->z, 0 )
@@ -125,7 +138,10 @@ typedef struct{
 #define nzGanglionCapacityLeft(g) zTensorCapacityLeft( (g)->z, 0 )
 #define nzGanglionRank(g)       zTensorRank( (g)->z )
 #define nzGanglionSpatialNum(g) (g)->_sp_num
-#define nzGanglionHasDyn(g)     ( (g)->dyn != NULL )
+#define nzGanglionHasDyn(g)     ( !nzDynIsNone( &(g)->dyn ) )
+#define nzGanglionHasLoss(g)    ( !nzLossIsNone( &(g)->loss ) )
+#define nzGanglionDropout(g)    (g)->dropout
+#define nzGanglionDropoutUnit(g) (g)->dropout_unit
 #define nzGanglionIsSource(g)   ( (g)->type != NZ_GANGLION_NORMAL )
 
 /*! \brief ID of a neuron at a position, and position of a neuron of an ID.
@@ -154,7 +170,7 @@ __NEUZ_EXPORT bool nzGanglionSetTarget(nzGanglion *g, const zVec v);
 /*! \brief the gradient of the loss with respect to the outputs of a ganglion.
  *
  * nzGanglionGradY() returns the gradient of the loss with respect to the outputs of a ganglion \a g at
- * the latest time computed by nzNetBackward() or nzNetAdapt(), as a view \a view with the arrays
+ * the latest time computed by nzNetBackward() or nzNetTrain(), as a view \a view with the arrays
  * \a shape and \a stride prepared by the user (of the rank of \a g).
  * For an input ganglion, it is the vector-Jacobian product of the network, which can be given to
  * another network as the error signal of a linear loss.
@@ -182,7 +198,7 @@ enum{
  * A convolution nerve applies W of the shape (neurons of dst, neurons of src, kernel sizes...) with
  * strides \a stride and zero paddings \a pad along spatial axes.
  */
-struct _nzNerve{
+ZDEF_DECLED_STRUCT( __NEUZ_CLASS_EXPORT, nzNerve ){
   Z_NAMED_CLASS;
   int type;
   nzGanglion *src, *dst;
@@ -207,7 +223,7 @@ struct _nzNerve{
  *  Neuron, 63(4), pp. 544--557, 2009.
  * \a lambda is the forgetting factor, and P is initialized as I / \a delta.
  */
-struct _nzRLS{
+ZDEF_DECLED_STRUCT( __NEUZ_CLASS_EXPORT, nzRLS ){
   double lambda, delta;
   zTensor P;
   zTensor _phi, _pphi; /* workspace */
@@ -226,20 +242,13 @@ struct _nzRLS{
  *
  * A network consists of ganglia connected by nerves. Every loop has to contain a delay, namely, a nerve
  * with a positive delay or a ganglion with dynamics; a loop without delay (algebraic loop) is an error.
- * \a dt is the time step. \a opt is the optimizer of gradient-based learning, which works by truncated
- * backpropagation through time with a window of \a bptt_h steps, and updates the weights every
- * \a bptt_k steps.
- *  P. J. Werbos, Backpropagation through time: what it does and how to do it, Proceedings of the IEEE,
- *  78(10), pp. 1550--1560, 1990.
- *  R. J. Williams and J. Peng, An efficient gradient-based algorithm for on-line training of recurrent
- *  network trajectories, Neural Computation, 2(4), pp. 490--501, 1990.
+ * \a dt is the time step. \a trainer is the setting and the state of training.
  * The members are not supposed to be accessed directly; use the macros and functions.
  */
-typedef struct{
+ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   Z_NAMED_CLASS;
   double dt;
-  int bptt_k, bptt_h;
-  nzOpt opt;
+  nzTrainer trainer;
   nzGanglion **ganglion;
   int ganglion_num;
   nzNerve **nerve;
@@ -251,13 +260,15 @@ typedef struct{
   double *_work;
   int _work_size;
   int _t;              /* number of steps since refresh */
-  int _adapt_count;    /* number of accumulated gradients */
+  int _grad_count;     /* number of accumulated gradients */
+  int _dropout_t;      /* number of steps since the masks of dropout are drawn */
+  bool _dropout_hold;  /* the masks of dropout are held */
   bool _locked;
-} nzNet;
+};
 
 #define nzNetName(net)          zName(net)
 #define nzNetDT(net)            (net)->dt
-#define nzNetOpt(net)           ( &(net)->opt )
+#define nzNetTrainer(net)  ( &(net)->trainer )
 #define nzNetGanglionNum(net)   (net)->ganglion_num
 #define nzNetGanglion(net,i)    (net)->ganglion[(i)]
 #define nzNetNerveNum(net)      (net)->nerve_num
@@ -270,8 +281,8 @@ typedef struct{
 /*! \brief create and destroy a network.
  *
  * nzNetAlloc() creates an empty network named \a name, which has only the constant ganglion for
- * biases named NZ_BIAS_NAME. The time step is 1, BPTT works with k = h = 1, and the optimizer is
- * initialized by nzOptInit().
+ * biases named NZ_BIAS_NAME. The time step is 1, and the setting of training is initialized by
+ * nzTrainerInit().
  * nzNetFree() destroys a network \a net.
  * \return
  * nzNetAlloc() returns a pointer to the newly allocated network, or the null pointer if it fails.
@@ -326,25 +337,63 @@ __NEUZ_EXPORT bool nzNetSetLossWeight(nzNet *net, nzGanglion *g);
 __NEUZ_EXPORT bool nzNetSetRLS(nzNet *net, nzGanglion *g, double lambda, double delta);
 __NEUZ_EXPORT bool nzNetUnsetRLS(nzNet *net, nzGanglion *g);
 
+/*! \brief dropout of a ganglion.
+ *
+ * nzNetSetDropout() sets dropout of a ganglion \a g of a network \a net with a rate \a p (0 <= p < 1;
+ * 0 for no dropout) by a unit \a unit. While dropout is enabled, nzNetUpdate() multiplies the outputs
+ * of \a g by a mask, each unit of which is 0 with the probability \a p and 1/(1-p) otherwise, so that
+ * the expected outputs do not change. The gradient flows through the mask in the backward pass.
+ * A new mask is drawn every \a dropout_period steps of the setting of training (see nzTrainer) and at
+ * the first step after nzNetRefresh(). Holding a mask over a sequence suits a recurrent network.
+ *  Y. Gal and Z. Ghahramani, A theoretically grounded application of dropout in recurrent neural
+ *  networks, Advances in Neural Information Processing Systems (NIPS), 29, pp. 1019--1027, 2016.
+ * The unit is one of the following:
+ * NZ_DROPOUT_ELEM: each element is dropped independently.
+ *  N. Srivastava, G. Hinton, A. Krizhevsky, I. Sutskever and R. Salakhutdinov, Dropout: A simple way to
+ *  prevent neural networks from overfitting, Journal of Machine Learning Research, 15(56),
+ *  pp. 1929--1958, 2014.
+ * NZ_DROPOUT_NEURON: each neuron is dropped at all spatial positions together, which suits a ganglion
+ * with spatial axes (spatial dropout).
+ *  J. Tompson, R. Goroshin, A. Jain, Y. LeCun and C. Bregler, Efficient object localization using
+ *  convolutional networks, IEEE Conference on Computer Vision and Pattern Recognition (CVPR),
+ *  pp. 648--656, 2015.
+ * NZ_DROPOUT_GANGLION: the whole ganglion is dropped. For a ganglion on a path parallel to a skip
+ * connection, it drops the path as residual blocks are dropped in stochastic depth.
+ *  G. Huang, Y. Sun, Z. Liu, D. Sedra and K. Q. Weinberger, Deep networks with stochastic depth,
+ *  European Conference on Computer Vision (ECCV), pp. 646--661, 2016.
+ * nzNetEnableDropout() and nzNetDisableDropout() enable and disable dropout of all ganglia of \a net
+ * (enabled by default). Disable it to use a trained network without perturbation. Note that dropout
+ * also perturbs the outputs of a network that is used in a control loop during online learning.
+ * Only a normal ganglion can have dropout, and a ganglion with an RLS learner cannot. An RLS learner
+ * uses the outputs of its sources after dropout as they are.
+ * nzNetSetDropout() allocates memory, and fails while the capacity of \a net is locked unless \a g
+ * already has dropout and \a p is positive.
+ * \return
+ * nzNetSetDropout() returns the true value if it succeeds, or the false value otherwise.
+ */
+__NEUZ_EXPORT bool nzNetSetDropout(nzNet *net, nzGanglion *g, double p, int unit);
+#define nzNetEnableDropout(net)  ( (net)->trainer.dropout = true )
+#define nzNetDisableDropout(net) ( (net)->trainer.dropout = false )
+
 /*! \brief add a nerve to a network.
  *
- * nzNetAddNerve() adds a dense nerve from a ganglion \a src to another ganglion \a dst with a delay
+ * nzNetConnectGanglia() adds a dense nerve from a ganglion \a src to another ganglion \a dst with a delay
  * \a delay (>= 0) to a network \a net. If \a syn is the null pointer, a new synapse named \a synname
  * (the null pointer for no name) is created and initialized by random numbers (by nzSynapseInitHe() if
  * the output function of \a dst is relu or leakyrelu, or nzSynapseInitGlorot() otherwise). Otherwise,
  * \a syn is shared, which is transposed if \a transpose is true.
- * nzNetAddConvNerve() adds a convolution nerve with kernel sizes \a ksize, strides \a stride and
+ * nzNetConnectGangliaConv() adds a convolution nerve with kernel sizes \a ksize, strides \a stride and
  * zero paddings \a pad (all are arrays of the number of spatial axes; the null pointers for 1 and 0).
  * The spatial shape of \a dst has to be that of the result of the convolution.
  * \a name is the name of the nerve (the null pointer for no name).
  * They allocate memory, and fail if the nerve makes an algebraic loop or while the capacity of \a net is
  * locked.
  * \return
- * nzNetAddNerve() and nzNetAddConvNerve() return a pointer to the new nerve, or the null pointer if
+ * nzNetConnectGanglia() and nzNetConnectGangliaConv() return a pointer to the new nerve, or the null pointer if
  * they fail.
  */
-__NEUZ_EXPORT nzNerve *nzNetAddNerve(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
-__NEUZ_EXPORT nzNerve *nzNetAddConvNerve(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
+__NEUZ_EXPORT nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
+__NEUZ_EXPORT nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
 
 /*! \brief delete a nerve and a ganglion from a network.
  *
@@ -363,14 +412,14 @@ __NEUZ_EXPORT bool nzNetDeleteGanglion(nzNet *net, nzGanglion *g);
  * nzNetSetDT() sets the time step of a network \a net for \a dt.
  * nzNetSetBPTT() sets the window of truncated BPTT for \a h steps (>= 1) and the interval of weight
  * updates for \a k steps (>= 1).
- * nzNetSetOptType() sets the type of the optimizer, and allocates its states.
+ * nzNetSetTrainType() sets the type of the optimizer, and allocates its states.
  * They allocate memory, and fail while the capacity of \a net is locked.
  * \return
  * They return the true value if they succeed, or the false value otherwise.
  */
 __NEUZ_EXPORT bool nzNetSetDT(nzNet *net, double dt);
 __NEUZ_EXPORT bool nzNetSetBPTT(nzNet *net, int k, int h);
-__NEUZ_EXPORT bool nzNetSetOptType(nzNet *net, int type);
+__NEUZ_EXPORT bool nzNetSetTrainType(nzNet *net, int type);
 
 /*! \brief run a network.
  *
@@ -394,23 +443,24 @@ __NEUZ_EXPORT void nzNetUpdate(nzNet *net);
  * nzNetApplyGrad() updates the weights by the optimizer with the accumulated gradient, and clears it.
  * nzNetClearGrad() clears the accumulated gradient.
  * nzNetUpdateRLS() updates the weights of the nerves entering ganglia with RLS learners.
- * nzNetAdapt() calls nzNetBackward() and nzNetUpdateRLS(), and nzNetApplyGrad() every \a bptt_k
- * calls. Call it after nzNetUpdate() and setting the targets for online learning. For batch learning,
- * call nzNetBackward() for samples and nzNetApplyGrad() after them.
+ * nzNetTrain() trains a network for a time step of online learning: it calls nzNetBackward() and
+ * nzNetUpdateRLS(), and nzNetApplyGrad() every k calls, where k is the interval of weight updates of
+ * BPTT. Call it after nzNetUpdate() and setting the targets. For batch learning, call nzNetBackward()
+ * for samples and nzNetApplyGrad() after them.
  * None of them allocates memory.
  * \return
- * nzNetLoss(), nzNetBackward() and nzNetAdapt() return the loss at the current time.
+ * nzNetLoss(), nzNetBackward() and nzNetTrain() return the loss at the current time.
  */
 __NEUZ_EXPORT double nzNetLoss(const nzNet *net);
 __NEUZ_EXPORT double nzNetBackward(nzNet *net);
 __NEUZ_EXPORT void nzNetApplyGrad(nzNet *net);
 __NEUZ_EXPORT void nzNetClearGrad(nzNet *net);
 __NEUZ_EXPORT void nzNetUpdateRLS(nzNet *net);
-__NEUZ_EXPORT double nzNetAdapt(nzNet *net);
+__NEUZ_EXPORT double nzNetTrain(nzNet *net);
 
 /*! \brief the worst-case number of multiply-adds in a time step.
  *
- * nzNetCost() estimates the number of multiply-adds of nzNetUpdate() and nzNetAdapt() in a time step
+ * nzNetCost() estimates the number of multiply-adds of nzNetUpdate() and nzNetTrain() in a time step
  * of a network \a net in the worst case, which helps to choose the window of BPTT for a real-time loop.
  */
 __NEUZ_EXPORT double nzNetCost(const nzNet *net);
@@ -506,7 +556,8 @@ __NEUZ_EXPORT bool nzNetCheck(const nzNet *net);
  * to all weights computed by BPTT with the numerical derivatives by Ridders' method (see
  * nzDiffRidders()). Before each time step, \a set( \a net, k, \a data ) is called with the step k to set
  * the inputs and the targets. The network is refreshed before each sequence, and the weights are
- * restored at the end. Elements at kinks are excluded with a warning.
+ * restored at the end. Elements at kinks are excluded with a warning. The masks of dropout drawn last
+ * are held during the check.
  * It allocates memory to extend the window of BPTT temporarily.
  * \return
  * nzNetGradCheck() returns the true value if the absolute difference of every element is within

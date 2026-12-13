@@ -119,17 +119,17 @@ static void _nzGanglionFPrintZTK(FILE *fp, const nzGanglion *g, int flags)
   fprintf( fp, "\n" );
   if( nzGanglionNeuronCapacity(g) != nzGanglionNeuronNum(g) )
     fprintf( fp, "capacity: %d\n", nzGanglionNeuronCapacity(g) );
-  fprintf( fp, "func: %s", g->func->typestr );
-  for( i=0; i<g->func->prm_num; i++ ) fprintf( fp, " %.17g", g->func_prm[i] );
+  fprintf( fp, "func: %s", nzFuncTypeStr( &g->func ) );
+  for( i=0; i<nzFuncPrmNum( &g->func ); i++ ) fprintf( fp, " %.17g", g->func.prm[i] );
   fprintf( fp, "\n" );
-  if( g->dyn ){
-    fprintf( fp, "dyn: %s", g->dyn->typestr );
-    for( i=0; i<g->dyn->prm_num; i++ ) fprintf( fp, " %.17g", g->dyn_prm[i] );
+  if( nzGanglionHasDyn( g ) ){
+    fprintf( fp, "dyn: %s", nzDynTypeStr( &g->dyn ) );
+    for( i=0; i<nzDynPrmNum( &g->dyn ); i++ ) fprintf( fp, " %.17g", g->dyn.prm[i] );
     fprintf( fp, "\n" );
   }
-  if( g->loss ){
-    fprintf( fp, "loss: %s", g->loss->typestr );
-    for( i=0; i<g->loss->prm_num; i++ ) fprintf( fp, " %.17g", g->loss_prm[i] );
+  if( nzGanglionHasLoss( g ) ){
+    fprintf( fp, "loss: %s", nzLossTypeStr( &g->loss ) );
+    for( i=0; i<nzLossPrmNum( &g->loss ); i++ ) fprintf( fp, " %.17g", g->loss.prm[i] );
     fprintf( fp, "\n" );
     if( g->loss_weight ){
       fprintf( fp, "lossweight: " );
@@ -137,6 +137,7 @@ static void _nzGanglionFPrintZTK(FILE *fp, const nzGanglion *g, int flags)
     }
   }
   if( g->rls ) fprintf( fp, "rls: %.17g %.17g\n", g->rls->lambda, g->rls->delta );
+  if( g->dropout > 0 ) fprintf( fp, "dropout: %.17g %s\n", g->dropout, _nzDropoutUnitStr( g->dropout_unit ) );
   if( !_nzGanglionIDIsDefault( g ) ){
     fprintf( fp, "id:" );
     for( i=0; i<nzGanglionNeuronNum(g); i++ ) fprintf( fp, " %d", zIndexElemNC(g->id,i) );
@@ -171,16 +172,17 @@ void nzNetFPrintZTK(FILE *fp, const nzNet *net, int flags)
   fprintf( fp, "[%s]\n", NZ_ZTK_NET );
   if( zNamePtr(net) ) fprintf( fp, "name: %s\n", zNamePtr(net) );
   fprintf( fp, "dt: %.17g\n", net->dt );
-  fprintf( fp, "bptt: %d %d\n", net->bptt_k, net->bptt_h );
-  fprintf( fp, "optimizer: %s\n", nzOptTypeStr( net->opt.type ) );
-  fprintf( fp, "rate: %.17g\n", net->opt.rate );
-  fprintf( fp, "momentum: %.17g\n", net->opt.momentum );
-  fprintf( fp, "beta: %.17g %.17g\n", net->opt.beta1, net->opt.beta2 );
-  fprintf( fp, "eps: %.17g\n", net->opt.eps );
-  fprintf( fp, "decay: %.17g\n", net->opt.decay );
-  fprintf( fp, "clip: %.17g\n", net->opt.clip );
-  fprintf( fp, "schedule: %s %.17g %.17g\n", nzOptSchedStr( net->opt.sched ), net->opt.sched_prm[0], net->opt.sched_prm[1] );
-  if( flags & NZ_SAVE_LEARNING ) fprintf( fp, "step: %d\n", net->opt.step );
+  fprintf( fp, "bptt: %d %d\n", net->trainer.bptt_k, net->trainer.bptt_h );
+  fprintf( fp, "optimizer: %s\n", nzTrainerTypeStr( net->trainer.type ) );
+  fprintf( fp, "rate: %.17g\n", net->trainer.rate );
+  fprintf( fp, "momentum: %.17g\n", net->trainer.momentum );
+  fprintf( fp, "beta: %.17g %.17g\n", net->trainer.beta1, net->trainer.beta2 );
+  fprintf( fp, "eps: %.17g\n", net->trainer.eps );
+  fprintf( fp, "decay: %.17g\n", net->trainer.decay );
+  fprintf( fp, "clip: %.17g\n", net->trainer.clip );
+  fprintf( fp, "schedule: %s %.17g %.17g\n", nzTrainerSchedStr( net->trainer.sched ), net->trainer.sched_prm[0], net->trainer.sched_prm[1] );
+  fprintf( fp, "dropout_period: %d\n", net->trainer.dropout_period );
+  if( flags & NZ_SAVE_LEARNING ) fprintf( fp, "step: %d\n", net->trainer.step );
   fprintf( fp, "\n" );
   for( i=0; i<net->ganglion_num; i++ )
     if( net->ganglion[i]->type != NZ_GANGLION_CONST ) _nzGanglionFPrintZTK( fp, net->ganglion[i], flags );
@@ -283,39 +285,45 @@ static bool _nzNetFromZTKNet(nzNet *net, ZTK *ztk)
   }
   if( _nzZTKFindKey( ztk, "dt" ) ) net->dt = ZTKDouble( ztk );
   if( _nzZTKFindKey( ztk, "bptt" ) ){
-    net->bptt_k = ZTKInt( ztk );
-    net->bptt_h = ZTKInt( ztk );
-    if( net->bptt_k < 1 || net->bptt_h < 1 ){
+    net->trainer.bptt_k = ZTKInt( ztk );
+    net->trainer.bptt_h = ZTKInt( ztk );
+    if( net->trainer.bptt_k < 1 || net->trainer.bptt_h < 1 ){
       ZRUNERROR( NZ_ERR_ZTK_KEY, "bptt", NZ_ZTK_NET );
       return false;
     }
   }
   if( _nzZTKFindKey( ztk, "optimizer" ) ){
-    if( ( type = nzOptTypeQuery( ZTKVal(ztk) ) ) < 0 ){
+    if( ( type = nzTrainerTypeQuery( ZTKVal(ztk) ) ) < 0 ){
       ZRUNERROR( NZ_ERR_UNKNOWN_OPT, ZTKVal(ztk) );
       return false;
     }
-    net->opt.type = type;
+    net->trainer.type = type;
   }
-  if( _nzZTKFindKey( ztk, "rate" ) ) net->opt.rate = ZTKDouble( ztk );
-  if( _nzZTKFindKey( ztk, "momentum" ) ) net->opt.momentum = ZTKDouble( ztk );
+  if( _nzZTKFindKey( ztk, "rate" ) ) net->trainer.rate = ZTKDouble( ztk );
+  if( _nzZTKFindKey( ztk, "momentum" ) ) net->trainer.momentum = ZTKDouble( ztk );
   if( _nzZTKFindKey( ztk, "beta" ) ){
-    net->opt.beta1 = ZTKDouble( ztk );
-    if( ZTKValPtr(ztk) ) net->opt.beta2 = ZTKDouble( ztk );
+    net->trainer.beta1 = ZTKDouble( ztk );
+    if( ZTKValPtr(ztk) ) net->trainer.beta2 = ZTKDouble( ztk );
   }
-  if( _nzZTKFindKey( ztk, "eps" ) ) net->opt.eps = ZTKDouble( ztk );
-  if( _nzZTKFindKey( ztk, "decay" ) ) net->opt.decay = ZTKDouble( ztk );
-  if( _nzZTKFindKey( ztk, "clip" ) ) net->opt.clip = ZTKDouble( ztk );
+  if( _nzZTKFindKey( ztk, "eps" ) ) net->trainer.eps = ZTKDouble( ztk );
+  if( _nzZTKFindKey( ztk, "decay" ) ) net->trainer.decay = ZTKDouble( ztk );
+  if( _nzZTKFindKey( ztk, "clip" ) ) net->trainer.clip = ZTKDouble( ztk );
   if( _nzZTKFindKey( ztk, "schedule" ) ){
-    if( ( type = nzOptSchedQuery( ZTKVal(ztk) ) ) < 0 ){
+    if( ( type = nzTrainerSchedQuery( ZTKVal(ztk) ) ) < 0 ){
       ZRUNERROR( NZ_ERR_UNKNOWN_SCHED, ZTKVal(ztk) );
       return false;
     }
-    net->opt.sched = type;
+    net->trainer.sched = type;
     ZTKValNext( ztk );
-    _nzZTKDoubles( ztk, net->opt.sched_prm, 2 );
+    _nzZTKDoubles( ztk, net->trainer.sched_prm, 2 );
   }
-  if( _nzZTKFindKey( ztk, "step" ) ) net->opt.step = ZTKInt( ztk );
+  if( _nzZTKFindKey( ztk, "dropout_period" ) ){
+    if( ( net->trainer.dropout_period = ZTKInt( ztk ) ) < 1 ){
+      ZRUNERROR( NZ_ERR_ZTK_KEY, "dropout_period", NZ_ZTK_NET );
+      return false;
+    }
+  }
+  if( _nzZTKFindKey( ztk, "step" ) ) net->trainer.step = ZTKInt( ztk );
   return true;
 }
 
@@ -372,7 +380,7 @@ static bool _nzNetFromZTKGanglion(nzNet *net, ZTK *ztk)
   }
   if( _nzZTKFindKey( ztk, "dyn" ) ){
     if( ZTKValCmp( ztk, "none" ) ){
-      g->dyn = NULL;
+      nzDynSet( &g->dyn, NULL, NULL );
     } else{
       if( !( dyn = nzDynQuery( ZTKVal(ztk) ) ) ) goto TERMINATE;
       ZTKValNext( ztk );
@@ -393,10 +401,19 @@ static bool _nzNetFromZTKGanglion(nzNet *net, ZTK *ztk)
     }
   }
   if( _nzZTKFindKey( ztk, "lossweight" ) ){
-    if( !g->loss ||
+    if( !nzGanglionHasLoss( g ) ||
         ( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->shape, g->z->capacity ) ) ) ||
         !zTensorCopyFromZTK( g->loss_weight, ztk ) ){
       ZRUNERROR( NZ_ERR_ZTK_KEY, "lossweight", zName(g) );
+      goto TERMINATE;
+    }
+  }
+  if( _nzZTKFindKey( ztk, "dropout" ) ){
+    g->dropout = ZTKDouble( ztk );
+    g->dropout_unit = NZ_DROPOUT_ELEM;
+    if( ZTKValPtr(ztk) && ( g->dropout_unit = _nzDropoutUnitQuery( ZTKVal(ztk) ) ) < 0 ) goto TERMINATE;
+    if( !( g->dropout >= 0 && g->dropout < 1 ) || ( g->dropout > 0 && g->type != NZ_GANGLION_NORMAL ) ){
+      ZRUNERROR( NZ_ERR_ZTK_KEY, "dropout", zName(g) );
       goto TERMINATE;
     }
   }
@@ -498,7 +515,7 @@ static bool _nzNetFromZTKNerve(nzNet *net, ZTK *ztk)
     if( _nzZTKFindKey( ztk, "pad" ) )
       for( i=0; i<nsp; i++ ) pad[i] = ZTKInt( ztk );
   }
-  ret = _nzNetAddNerve( net, ksize ? NZ_NERVE_CONV : NZ_NERVE_DENSE, src, dst, delay, ksize, stride, pad,
+  ret = _nzNetConnectGanglia( net, ksize ? NZ_NERVE_CONV : NZ_NERVE_DENSE, src, dst, delay, ksize, stride, pad,
     syn, transpose, named ? name : NULL, !syn && synname[0] ? synname : NULL ) != NULL;
   zFree( ksize );
   return ret;

@@ -26,7 +26,7 @@ __BEGIN_DECLS
  * \a jvp computes the Jacobian-vector product dy = (dF/dz) dz.
  * \a prm is an array of NZ_FUNC_PRM_NUM parameters, the default values of which are \a prm_default.
  */
-typedef struct{
+ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzFuncCom ){
   const char *typestr;
   int prm_num;
   const char *prm_name[NZ_FUNC_PRM_NUM];
@@ -34,7 +34,7 @@ typedef struct{
   void (* f)(int n, const double *z, double *y, int s, const double *prm);
   void (* vjp)(int n, const double *z, const double *y, const double *gy, double *gz, int s, const double *prm);
   void (* jvp)(int n, const double *z, const double *y, const double *dz, double *dy, int s, const double *prm);
-} nzFuncCom;
+};
 
 /*! \brief built-in output functions.
  *
@@ -61,16 +61,41 @@ __NEUZ_EXPORT const nzFuncCom nz_func_softmax;
  */
 __NEUZ_EXPORT const nzFuncCom *nzFuncQuery(const char *name);
 
+/*! \struct nzFunc
+ * \brief output function with parameters.
+ *
+ * \a com is the output function, and \a prm is the array of its parameters.
+ */
+ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzFunc ){
+  const nzFuncCom *com;
+  double prm[NZ_FUNC_PRM_NUM];
+};
+
+#define nzFuncTypeStr(func) (func)->com->typestr
+#define nzFuncPrmNum(func)  (func)->com->prm_num
+#define nzFuncF(func,n,z,y,s)         (func)->com->f( n, z, y, s, (func)->prm )
+#define nzFuncVJP(func,n,z,y,gy,gz,s) (func)->com->vjp( n, z, y, gy, gz, s, (func)->prm )
+#define nzFuncJVP(func,n,z,y,dz,dy,s) (func)->com->jvp( n, z, y, dz, dy, s, (func)->prm )
+
+/*! \brief set an output function with parameters.
+ *
+ * nzFuncSet() sets an output function \a com with parameters \a prm (the default values if the null
+ * pointer is given) to \a func.
+ * \return
+ * nzFuncSet() returns \a func.
+ */
+__NEUZ_EXPORT nzFunc *nzFuncSet(nzFunc *func, const nzFuncCom *com, const double *prm);
+
 /*! \brief check the consistency of the vector-Jacobian and Jacobian-vector products of an output function.
  *
  * nzFuncDotTest() checks if u^T (J v) = (J^T u)^T v for random vectors u and v at random inputs of
- * \a n neurons, where J is the Jacobian of an output function \a func with parameters \a prm (the
- * default values if the null pointer is given), and also compares J v with the numerical derivative.
+ * \a n neurons, where J is the Jacobian of an output function \a func, and also compares J v with the
+ * numerical derivative.
  * \return
  * nzFuncDotTest() returns the true value if the relative errors are within \a tol, or the false value
  * otherwise.
  */
-__NEUZ_EXPORT bool nzFuncDotTest(const nzFuncCom *func, const double *prm, int n, double tol);
+__NEUZ_EXPORT bool nzFuncDotTest(const nzFunc *func, int n, double tol);
 
 __END_DECLS
 

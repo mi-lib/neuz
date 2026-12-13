@@ -73,6 +73,7 @@ static bool _nzIndexReserve(zIndex idx, int capacity)
   }
   zIndexBufNC(idx) = buf;
   zIndexCapacity(idx) = capacity;
+  idx->mode = ZEDA_ARRAY_ALLOCATED;
   return true;
 }
 
@@ -104,6 +105,9 @@ static bool _nzGanglionReserveTensors(nzGanglion *g, int capacity)
          ( !g->_zh.data || zTensorRingReserve( &g->_zh, 0, capacity ) ) &&
          ( !g->_gyh.data || zTensorRingReserve( &g->_gyh, 0, capacity ) ) &&
          ( !g->_xh.data || zTensorRingReserve( &g->_xh, 1, capacity ) ) &&
+         ( !g->_mask || zTensorReserve( g->_mask, 0, capacity ) ) &&
+         ( !g->_y0 || zTensorReserve( g->_y0, 0, capacity ) ) &&
+         ( !g->_mh.data || zTensorRingReserve( &g->_mh, 0, capacity ) ) &&
          _nzIndexReserve( g->id, capacity ) &&
          _nzIndexReserve( g->disabled, capacity );
 }
@@ -162,7 +166,9 @@ bool nzGanglionShrink(nzNet *net, nzGanglion *g)
       ( g->target && !zTensorShrink( g->target ) ) || ( g->loss_weight && !zTensorShrink( g->loss_weight ) ) ||
       ( g->x && !zTensorShrink( g->x ) ) || ( g->_gx && !zTensorShrink( g->_gx ) ) || ( g->_gxn && !zTensorShrink( g->_gxn ) ) ||
       ( g->_yh.data && !zTensorRingShrink( &g->_yh ) ) || ( g->_zh.data && !zTensorRingShrink( &g->_zh ) ) ||
-      ( g->_gyh.data && !zTensorRingShrink( &g->_gyh ) ) || ( g->_xh.data && !zTensorRingShrink( &g->_xh ) ) )
+      ( g->_gyh.data && !zTensorRingShrink( &g->_gyh ) ) || ( g->_xh.data && !zTensorRingShrink( &g->_xh ) ) ||
+      ( g->_mask && !zTensorShrink( g->_mask ) ) || ( g->_y0 && !zTensorShrink( g->_y0 ) ) ||
+      ( g->_mh.data && !zTensorRingShrink( &g->_mh ) ) )
     return false;
   _nzIndexShrink( g->id );
   _nzIndexShrink( g->disabled );
@@ -249,7 +255,7 @@ static void _nzNerveInitRow(nzNerve *nerve, int pos)
   fan_out = nzGanglionNeuronNum( nerve->dst );
   if( nerve->type == NZ_NERVE_CONV )
     for( i=2; i<w->rank; i++ ) fan_out *= zTensorShape( w, i );
-  if( nerve->dst->func == &nz_func_relu || nerve->dst->func == &nz_func_leakyrelu )
+  if( nerve->dst->func.com == &nz_func_relu || nerve->dst->func.com == &nz_func_leakyrelu )
     r = fan_in > 0 ? sqrt( 6.0 / fan_in ) : 0;
   else
     r = fan_in + fan_out > 0 ? sqrt( 6.0 / ( fan_in + fan_out ) ) : 0;
@@ -329,8 +335,8 @@ int nzGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos)
   if( g->loss_weight ) zTensorInsert( g->loss_weight, 0, pos, 1, 1 );
   if( g->x ){
     zTensorInsert( g->x, 1, pos, 1, 0 );
-    g->dyn->init( x0, g->dyn_prm );
-    for( k=0; k<g->dyn->state_num; k++ )
+    nzDynInit( &g->dyn, x0 );
+    for( k=0; k<nzDynStateNum( &g->dyn ); k++ )
       for( i=0; i<g->_sp_num; i++ )
         g->x->buf[k*g->x->stride[0]+pos*_nzGanglionNS(g)+g->_sp_off[i]] = x0[k];
     zTensorInsert( g->_gx, 1, pos, 1, 0 );
@@ -340,6 +346,11 @@ int nzGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos)
   zTensorRingInsert( &g->_yh, 0, pos, 1, 0 );
   zTensorRingInsert( &g->_zh, 0, pos, 1, 0 );
   zTensorRingInsert( &g->_gyh, 0, pos, 1, 0 );
+  if( g->_mask ){
+    zTensorInsert( g->_mask, 0, pos, 1, 1 );
+    zTensorInsert( g->_y0, 0, pos, 1, 0 );
+    zTensorRingInsert( &g->_mh, 0, pos, 1, 1 );
+  }
   memmove( zIndexBufNC(g->id)+pos+1, zIndexBufNC(g->id)+pos, sizeof(int)*(n-pos) );
   memmove( zIndexBufNC(g->disabled)+pos+1, zIndexBufNC(g->disabled)+pos, sizeof(int)*(n-pos) );
   zIndexIncSize( g->id );
@@ -429,6 +440,11 @@ bool nzGanglionDeleteNeuron(nzNet *net, nzGanglion *g, int id)
   zTensorRingDelete( &g->_yh, 0, pos, 1 );
   zTensorRingDelete( &g->_zh, 0, pos, 1 );
   zTensorRingDelete( &g->_gyh, 0, pos, 1 );
+  if( g->_mask ){
+    zTensorDelete( g->_mask, 0, pos, 1 );
+    zTensorDelete( g->_y0, 0, pos, 1 );
+    zTensorRingDelete( &g->_mh, 0, pos, 1 );
+  }
   memmove( zIndexBufNC(g->id)+pos, zIndexBufNC(g->id)+pos+1, sizeof(int)*(n-pos-1) );
   memmove( zIndexBufNC(g->disabled)+pos, zIndexBufNC(g->disabled)+pos+1, sizeof(int)*(n-pos-1) );
   zIndexDecSize( g->id );
@@ -492,8 +508,14 @@ static bool _nzGanglionCheck(const nzGanglion *g)
   for( i=0; i<g->z->rank; i++ )
     if( g->z->stride[i] != g->y->stride[i] ) goto FAILURE;
   if( !_nzRingShapeIs( &g->_yh, g->y ) || !_nzRingShapeIs( &g->_zh, g->z ) || !_nzRingShapeIs( &g->_gyh, g->y ) ) goto FAILURE;
-  if( g->dyn ){
-    if( !g->x || g->x->rank != g->z->rank + 1 || zTensorShape(g->x,0) != g->dyn->state_num ) goto FAILURE;
+  if( g->dropout > 0 ){
+    if( !g->_mask || !g->_y0 || !zTensorShapeIsEqual( g->z, g->_mask ) || !zTensorShapeIsEqual( g->z, g->_y0 ) ||
+        !_nzRingShapeIs( &g->_mh, g->y ) ) goto FAILURE;
+    for( i=0; i<g->z->rank; i++ )
+      if( g->z->stride[i] != g->_mask->stride[i] || g->z->stride[i] != g->_y0->stride[i] ) goto FAILURE;
+  }
+  if( nzGanglionHasDyn( g ) ){
+    if( !g->x || g->x->rank != g->z->rank + 1 || zTensorShape(g->x,0) != nzDynStateNum( &g->dyn ) ) goto FAILURE;
     for( i=0; i<g->z->rank; i++ )
       if( zTensorShape(g->x,i+1) != g->z->shape[i] || zTensorStride(g->x,i+1) != g->z->stride[i] ) goto FAILURE;
     if( !zTensorShapeIsEqual( g->x, g->_gx ) || !zTensorShapeIsEqual( g->x, g->_gxn ) || !_nzRingShapeIs( &g->_xh, g->x ) ) goto FAILURE;

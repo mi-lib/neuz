@@ -42,15 +42,18 @@ bool nzNetGradCheck(nzNet *net, int step, void (* set)(nzNet*, int, void*), void
   zTensor *grad;
   int i, n, j, len, s, bptt_k, bptt_h;
   double *pw, *pg, nd, err, e, emax = 0;
-  bool ret = true;
+  bool ret = true, hold;
 
-  bptt_k = net->bptt_k;
-  bptt_h = net->bptt_h;
+  bptt_k = net->trainer.bptt_k;
+  bptt_h = net->trainer.bptt_h;
   if( !nzNetSetBPTT( net, 1, zMax( step, bptt_h ) ) ) return false;
   if( !( grad = zAlloc( zTensor, net->synapse_num > 0 ? net->synapse_num : 1 ) ) ){
     ZALLOCERROR();
+    nzNetSetBPTT( net, bptt_k, bptt_h );
     return false;
   }
+  hold = net->_dropout_hold;
+  net->_dropout_hold = true; /* the masks of dropout are fixed during the check */
   /* gradient by BPTT */
   nzNetRefresh( net );
   for( s=0; s<step; s++ ){
@@ -90,6 +93,7 @@ bool nzNetGradCheck(nzNet *net, int step, void (* set)(nzNet*, int, void*), void
  TERMINATE:
   for( i=0; i<net->synapse_num; i++ ) zTensorFree( grad[i] );
   zFree( grad );
+  net->_dropout_hold = hold;
   nzNetSetBPTT( net, bptt_k, bptt_h );
   nzNetRefresh( net );
   if( maxerr ) *maxerr = emax;

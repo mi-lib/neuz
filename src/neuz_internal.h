@@ -18,7 +18,7 @@ __BEGIN_DECLS
 #define _nzGanglionNS(g) zTensorStride( (g)->z, 0 )
 
 /* check if a ganglion is evaluated without delay from its inputs. */
-#define _nzGanglionIsStatic(g) ( (g)->type == NZ_GANGLION_NORMAL && !(g)->dyn )
+#define _nzGanglionIsStatic(g) ( (g)->type == NZ_GANGLION_NORMAL && nzDynIsNone( &(g)->dyn ) )
 
 /* check if a synapse is updated by the optimizer. */
 #define _nzSynapseIsTrainable(s) ( (s)->rate_scale != 0 )
@@ -29,7 +29,7 @@ bool _nzNetPrepare(nzNet *net);
 /* allocate and free a synapse. */
 nzSynapse *_nzSynapseAlloc(const char *name, int rank, const int shape[], const int capacity[]);
 void _nzSynapseFree(nzSynapse *syn);
-bool _nzSynapsePrepareOpt(nzSynapse *syn, int nstate);
+bool _nzSynapsePrepareTrain(nzSynapse *syn, int nstate);
 
 /* the shape and the capacity of the weights of a nerve. */
 bool _nzNerveWeightShape(const nzNerve *nerve, int *rank, int shape[], int capacity[]);
@@ -40,7 +40,7 @@ void _nzNerveBackward(const nzNerve *nerve, const double *gz, const double *ysrc
 
 /* add a ganglion or a nerve without preparing the network. */
 nzGanglion *_nzNetAddGanglion(nzNet *net, const char *name, int type, int n, int spatial_num, const int spatial[], const char *func);
-nzNerve *_nzNetAddNerve(nzNet *net, int type, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname);
+nzNerve *_nzNetConnectGanglia(nzNet *net, int type, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname);
 bool _nzNetAddSynapse(nzNet *net, nzSynapse *syn);
 bool _nzNameIsValid(const char *name);
 
@@ -50,6 +50,10 @@ bool _nzGanglionSetDyn(nzGanglion *g, const char *name, const double *prm);
 bool _nzGanglionSetLoss(nzGanglion *g, const char *name, const double *prm);
 bool _nzGanglionSetRLS(nzGanglion *g, double lambda, double delta);
 bool _nzGanglionCheckRLS(const nzGanglion *g);
+
+/* units of dropout */
+int _nzDropoutUnitQuery(const char *name);
+const char *_nzDropoutUnitStr(int unit);
 int _nzRLSDim(const nzGanglion *g, int *capacity);
 void _nzRLSReset(nzGanglion *g);
 

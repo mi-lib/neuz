@@ -94,10 +94,20 @@ const nzFuncCom *nzFuncQuery(const char *name)
   return NULL;
 }
 
+/* set an output function with parameters. */
+nzFunc *nzFuncSet(nzFunc *func, const nzFuncCom *com, const double *prm)
+{
+  int i;
+
+  func->com = com;
+  for( i=0; i<NZ_FUNC_PRM_NUM; i++ )
+    func->prm[i] = prm && i < com->prm_num ? prm[i] : com->prm_default[i];
+  return func;
+}
+
 /* data for numerical differentiation of an output function along a direction. */
 typedef struct{
-  const nzFuncCom *func;
-  const double *prm;
+  const nzFunc *func;
   int n, i;
   const double *z, *dz;
   double *zt, *yt;
@@ -109,19 +119,18 @@ static double _nzFuncDiffEval(double e, void *data)
   int j;
 
   for( j=0; j<d->n; j++ ) d->zt[j] = d->z[j] + e * d->dz[j];
-  d->func->f( d->n, d->zt, d->yt, 1, d->prm );
+  nzFuncF( d->func, d->n, d->zt, d->yt, 1 );
   return d->yt[d->i];
 }
 
 /* check the consistency of the vector-Jacobian and Jacobian-vector products of an output function. */
-bool nzFuncDotTest(const nzFuncCom *func, const double *prm, int n, double tol)
+bool nzFuncDotTest(const nzFunc *func, int n, double tol)
 {
   double *z, *y, *u, *v, *ju, *jv, *zt, *yt, d1, d2, err, nd;
   _nzFuncDiffData data;
   bool ret = true;
   int i;
 
-  if( !prm ) prm = func->prm_default;
   if( !( z = zAlloc( double, n*8 ) ) ) return false;
   y = z + n; u = y + n; v = u + n; ju = v + n; jv = ju + n; zt = jv + n; yt = zt + n;
   for( i=0; i<n; i++ ){
@@ -129,15 +138,15 @@ bool nzFuncDotTest(const nzFuncCom *func, const double *prm, int n, double tol)
     u[i] = zRandF( -1, 1 );
     v[i] = zRandF( -1, 1 );
   }
-  func->f( n, z, y, 1, prm );
-  func->vjp( n, z, y, u, ju, 1, prm );
-  func->jvp( n, z, y, v, jv, 1, prm );
+  nzFuncF( func, n, z, y, 1 );
+  nzFuncVJP( func, n, z, y, u, ju, 1 );
+  nzFuncJVP( func, n, z, y, v, jv, 1 );
   for( d1=d2=0, i=0; i<n; i++ ){
     d1 += u[i] * jv[i];
     d2 += ju[i] * v[i];
   }
   if( fabs( d1 - d2 ) > tol * ( 1 + fabs( d1 ) ) ) ret = false;
-  data.func = func; data.prm = prm; data.n = n; data.z = z; data.dz = v; data.zt = zt; data.yt = yt;
+  data.func = func; data.n = n; data.z = z; data.dz = v; data.zt = zt; data.yt = yt;
   for( i=0; i<n; i++ ){
     data.i = i;
     if( nzDiffHasKink( _nzFuncDiffEval, &data, 0, 1.0e-4, 1.0e-3 ) ) continue;

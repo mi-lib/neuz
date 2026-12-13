@@ -20,12 +20,12 @@ int main(int argc, char *argv[])
   in = nzNetAddInput( net, "in", 1, 0, NULL );
   h = nzNetAddGanglion( net, "h", 1, 0, NULL, "tanh" );
   out = nzNetAddGanglion( net, "out", 1, 0, NULL, "identity" );
-  nzNetAddNerve( net, in, h, 0, NULL, false, NULL, NULL );
-  nzNetAddNerve( net, nzNetBias(net), h, 0, NULL, false, NULL, NULL );
-  nzNetAddNerve( net, h, out, 0, NULL, false, NULL, NULL );
-  nzNetAddNerve( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, in, h, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, nzNetBias(net), h, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, out, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
   nzNetSetLoss( net, out, "squared", NULL );
-  nzNetOpt(net)->rate = 0.01;
+  nzNetTrainer(net)->rate = 0.01;
   nzGanglionReserve( net, h, CAPACITY ); /* reserve before the loop */
   nzNetLockCapacity( net );
   for( k=1; k<=40*PERIOD; k++ ){
@@ -33,7 +33,7 @@ int main(int argc, char *argv[])
     zTensorElem1NC( nzGanglionY(in), 0 ) = x;
     nzNetUpdate( net );
     zTensorElem1NC( nzGanglionTarget(out), 0 ) = target( x );
-    l += nzNetAdapt( net );
+    l += nzNetTrain( net );
     if( k % PERIOD == 0 ){
       l /= PERIOD;
       printf( "%d %d %g\n", k, nzGanglionNeuronNum(h), l );

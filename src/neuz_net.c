@@ -100,7 +100,7 @@ void _nzSynapseFree(nzSynapse *syn)
 }
 
 /* allocate states of the optimizer of a synapse. */
-bool _nzSynapsePrepareOpt(nzSynapse *syn, int nstate)
+bool _nzSynapsePrepareTrain(nzSynapse *syn, int nstate)
 {
   if( nstate >= 1 ){
     if( !syn->m && !( syn->m = zTensorAllocCapacity( syn->w->rank, syn->w->shape, syn->w->capacity ) ) ) return false;
@@ -172,12 +172,11 @@ static zIndex _nzIndexAlloc(int size, int capacity)
     ZALLOCERROR();
     return NULL;
   }
-  if( capacity > 0 && !( zIndexBufNC(idx) = zAlloc( int, capacity ) ) ){
-    ZALLOCERROR();
+  zArrayAlloc( idx, int, capacity );
+  if( capacity > 0 && !zIndexBufNC(idx) ){
     zFree( idx );
     return NULL;
   }
-  zIndexCapacity(idx) = capacity;
   zIndexSetSize( idx, size );
   return idx;
 }
@@ -208,6 +207,9 @@ static void _nzGanglionFree(nzGanglion *g)
   zTensorFree( g->_dy );
   zTensorFree( g->_gx );
   zTensorFree( g->_gxn );
+  zTensorFree( g->_mask );
+  zTensorRingFree( &g->_mh );
+  zTensorFree( g->_y0 );
   zFree( g->_sp_off );
   zFree( g->_in );
   zFree( g );
@@ -255,7 +257,7 @@ static nzGanglion *_nzGanglionAlloc(const char *name, int type, int n, int spati
     goto FAILURE;
   }
   _nzGanglionSetSpOff( g );
-  g->func = &nz_func_identity;
+  nzFuncSet( &g->func, &nz_func_identity, NULL );
   zFree( shape );
   return g;
  FAILURE:
@@ -326,12 +328,9 @@ zTensor nzGanglionGradY(const nzGanglion *g, zTensor view, int shape[], int stri
 bool _nzGanglionSetFunc(nzGanglion *g, const char *name, const double *prm)
 {
   const nzFuncCom *func;
-  int i;
 
   if( !( func = nzFuncQuery( name ) ) ) return false;
-  g->func = func;
-  for( i=0; i<NZ_FUNC_PRM_NUM; i++ )
-    g->func_prm[i] = prm && i < func->prm_num ? prm[i] : func->prm_default[i];
+  nzFuncSet( &g->func, func, prm );
   return true;
 }
 
@@ -339,10 +338,9 @@ bool _nzGanglionSetFunc(nzGanglion *g, const char *name, const double *prm)
 bool _nzGanglionSetDyn(nzGanglion *g, const char *name, const double *prm)
 {
   const nzDynCom *dyn;
-  int i;
 
   if( !name ){
-    g->dyn = NULL;
+    nzDynSet( &g->dyn, NULL, NULL );
     return true;
   }
   if( g->type != NZ_GANGLION_NORMAL ){
@@ -354,9 +352,7 @@ bool _nzGanglionSetDyn(nzGanglion *g, const char *name, const double *prm)
     ZRUNERROR( NZ_ERR_TOO_MANY_STATES, name );
     return false;
   }
-  g->dyn = dyn;
-  for( i=0; i<NZ_DYN_PRM_MAX; i++ )
-    g->dyn_prm[i] = prm && i < dyn->prm_num ? prm[i] : dyn->prm_default[i];
+  nzDynSet( &g->dyn, dyn, prm );
   return true;
 }
 
@@ -364,10 +360,9 @@ bool _nzGanglionSetDyn(nzGanglion *g, const char *name, const double *prm)
 bool _nzGanglionSetLoss(nzGanglion *g, const char *name, const double *prm)
 {
   const nzLossCom *loss;
-  int i;
 
   if( !name ){
-    g->loss = NULL;
+    nzLossSet( &g->loss, NULL, NULL );
     zTensorFree( g->target ); g->target = NULL;
     zTensorFree( g->loss_weight ); g->loss_weight = NULL;
     return true;
@@ -378,9 +373,7 @@ bool _nzGanglionSetLoss(nzGanglion *g, const char *name, const double *prm)
   }
   if( !( loss = nzLossQuery( name ) ) ) return false;
   if( !g->target && !( g->target = zTensorAllocCapacity( g->z->rank, g->z->shape, g->z->capacity ) ) ) return false;
-  g->loss = loss;
-  for( i=0; i<NZ_LOSS_PRM_NUM; i++ )
-    g->loss_prm[i] = prm && i < loss->prm_num ? prm[i] : loss->prm_default[i];
+  nzLossSet( &g->loss, loss, prm );
   return true;
 }
 
@@ -402,19 +395,23 @@ bool _nzGanglionCheckRLS(const nzGanglion *g)
   int i;
   nzNerve *nerve;
 
-  if( g->func != &nz_func_identity ){
+  if( g->func.com != &nz_func_identity ){
     ZRUNERROR( NZ_ERR_RLS_CONDITION, zName(g), "output function is not identity" );
     return false;
   }
-  if( g->dyn ){
+  if( nzGanglionHasDyn( g ) ){
     ZRUNERROR( NZ_ERR_RLS_CONDITION, zName(g), "ganglion has dynamics" );
+    return false;
+  }
+  if( g->dropout > 0 ){
+    ZRUNERROR( NZ_ERR_RLS_CONDITION, zName(g), "ganglion has dropout" );
     return false;
   }
   if( g->z->rank != 1 ){
     ZRUNERROR( NZ_ERR_RLS_CONDITION, zName(g), "ganglion has spatial axes" );
     return false;
   }
-  if( g->loss != &nz_loss_squared && g->loss != &nz_loss_linear ){
+  if( g->loss.com != &nz_loss_squared && g->loss.com != &nz_loss_linear ){
     ZRUNERROR( NZ_ERR_RLS_CONDITION, zName(g), "loss is not squared or linear" );
     return false;
   }
@@ -545,7 +542,7 @@ void _nzNerveInitWeight(nzNerve *nerve)
   fan_out = nzGanglionNeuronNum( nerve->dst );
   if( nerve->type == NZ_NERVE_CONV )
     for( i=2; i<nerve->syn->w->rank; i++ ) fan_out *= zTensorShape( nerve->syn->w, i );
-  if( nerve->dst->func == &nz_func_relu || nerve->dst->func == &nz_func_leakyrelu )
+  if( nerve->dst->func.com == &nz_func_relu || nerve->dst->func.com == &nz_func_leakyrelu )
     nzSynapseInitHe( nerve->syn, _nzNerveFanIn( nerve ) );
   else
     nzSynapseInitGlorot( nerve->syn, _nzNerveFanIn( nerve ), fan_out );
@@ -601,8 +598,7 @@ nzNet *nzNetAlloc(const char *name)
     return NULL;
   }
   net->dt = 1;
-  net->bptt_k = net->bptt_h = 1;
-  nzOptInit( &net->opt );
+  nzTrainerInit( &net->trainer );
   if( !( bias = _nzNetAddGanglion( net, NZ_BIAS_NAME, NZ_GANGLION_CONST, 1, 0, NULL, "identity" ) ) ||
       !_nzNetPrepare( net ) ){
     nzNetFree( net );
@@ -702,7 +698,7 @@ bool nzNetSetLoss(nzNet *net, nzGanglion *g, const char *name, const double *prm
 bool nzNetSetLossWeight(nzNet *net, nzGanglion *g)
 {
   if( _nzNetIsLocked( net, "setting weights of a loss" ) ) return false;
-  if( !g->loss ){
+  if( !nzGanglionHasLoss( g ) ){
     ZRUNERROR( NZ_ERR_UNKNOWN_LOSS, "(none)" );
     return false;
   }
@@ -737,6 +733,50 @@ bool nzNetUnsetRLS(nzNet *net, nzGanglion *g)
   return _nzNetPrepare( net );
 }
 
+/* set dropout of a ganglion. */
+bool nzNetSetDropout(nzNet *net, nzGanglion *g, double p, int unit)
+{
+  if( !( p > 0 && g->_mask ) && _nzNetIsLocked( net, "setting dropout" ) ) return false;
+  if( !( p >= 0 && p < 1 ) ){
+    ZRUNERROR( NZ_ERR_INVALID_DROPOUT, p );
+    return false;
+  }
+  if( unit < NZ_DROPOUT_ELEM || unit > NZ_DROPOUT_GANGLION ){
+    ZRUNERROR( NZ_ERR_UNKNOWN_DROPOUT_UNIT, "(invalid unit)" );
+    return false;
+  }
+  if( p > 0 && g->type != NZ_GANGLION_NORMAL ){
+    ZRUNERROR( NZ_ERR_DROPOUT_SOURCE, zName(g) );
+    return false;
+  }
+  if( p > 0 && g->rls ){
+    ZRUNERROR( NZ_ERR_RLS_CONDITION, zName(g), "ganglion has dropout" );
+    return false;
+  }
+  g->dropout = p;
+  g->dropout_unit = unit;
+  return _nzNetPrepare( net );
+}
+
+static const char *_nz_dropout_unit_str[] = { "elem", "neuron", "ganglion", NULL };
+
+/* find a unit of dropout by its name. */
+int _nzDropoutUnitQuery(const char *name)
+{
+  int i;
+
+  for( i=0; _nz_dropout_unit_str[i]; i++ )
+    if( strcmp( _nz_dropout_unit_str[i], name ) == 0 ) return i;
+  ZRUNERROR( NZ_ERR_UNKNOWN_DROPOUT_UNIT, name );
+  return -1;
+}
+
+/* name of a unit of dropout. */
+const char *_nzDropoutUnitStr(int unit)
+{
+  return unit >= NZ_DROPOUT_ELEM && unit <= NZ_DROPOUT_GANGLION ? _nz_dropout_unit_str[unit] : "unknown";
+}
+
 /* add a synapse to a network. */
 bool _nzNetAddSynapse(nzNet *net, nzSynapse *syn)
 {
@@ -748,7 +788,7 @@ bool _nzNetAddSynapse(nzNet *net, nzSynapse *syn)
 }
 
 /* add a nerve without preparing the network. */
-nzNerve *_nzNetAddNerve(nzNet *net, int type, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname)
+nzNerve *_nzNetConnectGanglia(nzNet *net, int type, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname)
 {
   nzNerve *nerve;
   int rank, *shape = NULL, *capacity = NULL, i, nsp;
@@ -823,7 +863,7 @@ nzNerve *_nzNetAddNerve(nzNet *net, int type, nzGanglion *src, nzGanglion *dst, 
     }
     nerve->syn = syn;
     newsyn = true;
-    if( !_nzSynapsePrepareOpt( syn, nzOptStateNum( &net->opt ) ) ) goto FAILURE;
+    if( !_nzSynapsePrepareTrain( syn, nzTrainerStateNum( &net->trainer ) ) ) goto FAILURE;
     _nzNerveInitWeight( nerve );
   }
   if( !_nzPtrArrayAdd( (void ***)&net->nerve, &net->nerve_num, nerve ) ) goto FAILURE;
@@ -847,11 +887,11 @@ nzNerve *_nzNetAddNerve(nzNet *net, int type, nzGanglion *src, nzGanglion *dst, 
 }
 
 /* add a dense nerve. */
-nzNerve *nzNetAddNerve(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname)
+nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname)
 {
   nzNerve *nerve;
 
-  if( !( nerve = _nzNetAddNerve( net, NZ_NERVE_DENSE, src, dst, delay, NULL, NULL, NULL, syn, transpose, name, synname ) ) ) return NULL;
+  if( !( nerve = _nzNetConnectGanglia( net, NZ_NERVE_DENSE, src, dst, delay, NULL, NULL, NULL, syn, transpose, name, synname ) ) ) return NULL;
   if( !_nzNetPrepare( net ) ){
     nzNetDeleteNerve( net, nerve );
     return NULL;
@@ -860,11 +900,11 @@ nzNerve *nzNetAddNerve(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, 
 }
 
 /* add a convolution nerve. */
-nzNerve *nzNetAddConvNerve(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname)
+nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname)
 {
   nzNerve *nerve;
 
-  if( !( nerve = _nzNetAddNerve( net, NZ_NERVE_CONV, src, dst, delay, ksize, stride, pad, syn, false, name, synname ) ) ) return NULL;
+  if( !( nerve = _nzNetConnectGanglia( net, NZ_NERVE_CONV, src, dst, delay, ksize, stride, pad, syn, false, name, synname ) ) ) return NULL;
   if( !_nzNetPrepare( net ) ){
     nzNetDeleteNerve( net, nerve );
     return NULL;
@@ -929,20 +969,20 @@ bool nzNetSetBPTT(nzNet *net, int k, int h)
     ZRUNERROR( NZ_ERR_INVALID_SIZE, k < 1 ? k : h );
     return false;
   }
-  net->bptt_k = k;
-  net->bptt_h = h;
+  net->trainer.bptt_k = k;
+  net->trainer.bptt_h = h;
   return _nzNetPrepare( net );
 }
 
 /* set the type of the optimizer. */
-bool nzNetSetOptType(nzNet *net, int type)
+bool nzNetSetTrainType(nzNet *net, int type)
 {
   if( _nzNetIsLocked( net, "setting the optimizer" ) ) return false;
-  if( type < NZ_OPT_SGD || type > NZ_OPT_ADAM ){
+  if( type < NZ_TRAIN_SGD || type > NZ_TRAIN_ADAM ){
     ZRUNERROR( NZ_ERR_UNKNOWN_OPT, "(invalid type)" );
     return false;
   }
-  net->opt.type = type;
+  net->trainer.type = type;
   return _nzNetPrepare( net );
 }
 
@@ -1018,10 +1058,10 @@ void nzGanglionInitState(nzGanglion *g)
   double x0[NZ_DYN_STATE_MAX];
   int q, i, p, ns;
 
-  if( !g->dyn || !g->x ) return;
-  g->dyn->init( x0, g->dyn_prm );
+  if( !nzGanglionHasDyn( g ) || !g->x ) return;
+  nzDynInit( &g->dyn, x0 );
   ns = _nzGanglionNS( g );
-  for( q=0; q<g->dyn->state_num; q++ )
+  for( q=0; q<nzDynStateNum( &g->dyn ); q++ )
     for( i=0; i<nzGanglionNeuronNum(g); i++ )
       for( p=0; p<g->_sp_num; p++ )
         g->x->buf[q*g->x->stride[0]+i*ns+g->_sp_off[p]] = x0[q];
@@ -1033,7 +1073,7 @@ static bool _nzGanglionFitState(nzGanglion *g, zTensor *x)
   int *shape, *capacity, i;
   bool ret = true;
 
-  if( *x && zTensorShape(*x,0) == g->dyn->state_num && zTensorCapacity(*x,1) == nzGanglionNeuronCapacity(g) &&
+  if( *x && zTensorShape(*x,0) == nzDynStateNum( &g->dyn ) && zTensorCapacity(*x,1) == nzGanglionNeuronCapacity(g) &&
       zTensorShape(*x,1) == nzGanglionNeuronNum(g) ) return true;
   zTensorFree( *x );
   if( !( shape = zAlloc( int, 2*(g->z->rank+1) ) ) ){
@@ -1041,7 +1081,7 @@ static bool _nzGanglionFitState(nzGanglion *g, zTensor *x)
     return false;
   }
   capacity = shape + g->z->rank + 1;
-  shape[0] = capacity[0] = g->dyn->state_num;
+  shape[0] = capacity[0] = nzDynStateNum( &g->dyn );
   for( i=0; i<g->z->rank; i++ ){
     shape[i+1] = g->z->shape[i];
     capacity[i+1] = g->z->capacity[i];
@@ -1099,6 +1139,23 @@ static bool _nzNervePrepare(nzNerve *nerve)
   return true;
 }
 
+/* prepare workspace of dropout of a ganglion. */
+static bool _nzGanglionPrepareDropout(nzGanglion *g, int len)
+{
+  if( g->dropout <= 0 ){
+    zTensorFree( g->_mask ); g->_mask = NULL;
+    zTensorFree( g->_y0 ); g->_y0 = NULL;
+    zTensorRingFree( &g->_mh );
+    return true;
+  }
+  if( !g->_mask ){
+    if( !( g->_mask = zTensorAllocCapacity( g->y->rank, g->y->shape, g->y->capacity ) ) ) return false;
+    zTensorSetAll( g->_mask, 1 );
+  }
+  if( !g->_y0 && !( g->_y0 = zTensorAllocCapacity( g->y->rank, g->y->shape, g->y->capacity ) ) ) return false;
+  return _nzRingFit( &g->_mh, len, g->y );
+}
+
 /* prepare workspace of a network. */
 bool _nzNetPrepare(nzNet *net)
 {
@@ -1107,21 +1164,21 @@ bool _nzNetPrepare(nzNet *net)
   double *work;
 
   if( !_nzNetSortGanglia( net ) ) return false;
-  nstate = nzOptStateNum( &net->opt );
+  nstate = nzTrainerStateNum( &net->trainer );
   for( i=0; i<net->synapse_num; i++ ){
     net->synapse[i]->_rls = false;
-    if( !_nzSynapsePrepareOpt( net->synapse[i], nstate ) ) return false;
+    if( !_nzSynapsePrepareTrain( net->synapse[i], nstate ) ) return false;
   }
   for( i=0; i<net->ganglion_num; i++ ){
     g = net->ganglion[i];
     for( dmax=0, j=0; j<net->nerve_num; j++ )
       if( net->nerve[j]->src == g && net->nerve[j]->delay > dmax ) dmax = net->nerve[j]->delay;
-    len = net->bptt_h + dmax;
+    len = net->trainer.bptt_h + dmax;
     if( !_nzRingFit( &g->_yh, len, g->y ) ||
         !_nzRingFit( &g->_zh, len, g->z ) ||
-        !_nzRingFit( &g->_gyh, net->bptt_h, g->y ) ) return false;
-    if( g->dyn ){
-      if( !g->x || zTensorShape(g->x,0) != g->dyn->state_num ){
+        !_nzRingFit( &g->_gyh, net->trainer.bptt_h, g->y ) ) return false;
+    if( nzGanglionHasDyn( g ) ){
+      if( !g->x || zTensorShape(g->x,0) != nzDynStateNum( &g->dyn ) ){
         if( !_nzGanglionFitState( g, &g->x ) ) return false;
         _nzGanglionSetSpOff( g );
         nzGanglionInitState( g );
@@ -1129,13 +1186,14 @@ bool _nzNetPrepare(nzNet *net)
       if( !_nzGanglionFitState( g, &g->_gx ) ||
           !_nzGanglionFitState( g, &g->_gxn ) ||
           !_nzRingFit( &g->_xh, len, g->x ) ) return false;
-      if( ( ws = nzDynWorkSize( g->dyn, g->dyn_prm, net->dt ) ) > wsmax ) wsmax = ws;
+      if( ( ws = nzDynWorkSize( &g->dyn, net->dt ) ) > wsmax ) wsmax = ws;
     } else{
       zTensorFree( g->x ); g->x = NULL;
       zTensorFree( g->_gx ); g->_gx = NULL;
       zTensorFree( g->_gxn ); g->_gxn = NULL;
       zTensorRingFree( &g->_xh );
     }
+    if( !_nzGanglionPrepareDropout( g, net->trainer.bptt_h ) ) return false;
     if( !_nzGanglionPrepareRLS( g ) ) return false;
     if( g->rls )
       for( j=0; j<g->_in_num; j++ )

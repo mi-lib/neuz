@@ -175,7 +175,7 @@ static void _nzGanglionOutput(nzGanglion *g, const double *z, double *y)
 
   ns = _nzGanglionNS( g );
   for( p=0; p<g->_sp_num; p++ )
-    g->func->f( nzGanglionNeuronNum(g), z+g->_sp_off[p], y+g->_sp_off[p], ns, g->func_prm );
+    nzFuncF( &g->func, nzGanglionNeuronNum(g), z+g->_sp_off[p], y+g->_sp_off[p], ns );
 }
 
 /* set the outputs of disabled neurons for zero. */
@@ -187,6 +187,47 @@ static void _nzGanglionMaskDisabled(nzGanglion *g, double *y)
   for( i=0; i<nzGanglionNeuronNum(g); i++ )
     if( nzGanglionNeuronIsDisabled( g, i ) )
       for( p=0; p<g->_sp_num; p++ ) y[i*ns+g->_sp_off[p]] = 0;
+}
+
+/* draw a mask of dropout of a ganglion. */
+static void _nzGanglionDrawMask(nzGanglion *g)
+{
+  int i, p, ns;
+  double s, m = 0;
+
+  s = 1.0 / ( 1 - g->dropout );
+  ns = _nzGanglionNS( g );
+  if( g->dropout_unit == NZ_DROPOUT_GANGLION ) m = zRandF( 0, 1 ) < g->dropout ? 0 : s;
+  for( i=0; i<nzGanglionNeuronNum(g); i++ ){
+    if( g->dropout_unit == NZ_DROPOUT_NEURON ) m = zRandF( 0, 1 ) < g->dropout ? 0 : s;
+    for( p=0; p<g->_sp_num; p++ ){
+      if( g->dropout_unit == NZ_DROPOUT_ELEM ) m = zRandF( 0, 1 ) < g->dropout ? 0 : s;
+      g->_mask->buf[i*ns+g->_sp_off[p]] = m;
+    }
+  }
+}
+
+/* multiply values of a ganglion by the mask of dropout. */
+static void _nzGanglionApplyMask(nzGanglion *g, double *y)
+{
+  int i, p, ns, off;
+
+  ns = _nzGanglionNS( g );
+  for( i=0; i<nzGanglionNeuronNum(g); i++ )
+    for( p=0; p<g->_sp_num; p++ ){
+      off = i*ns + g->_sp_off[p];
+      y[off] *= g->_mask->buf[off];
+    }
+}
+
+/* update the mask of dropout of a ganglion. */
+static void _nzGanglionUpdateMask(nzNet *net, nzGanglion *g, bool draw)
+{
+  if( net->_dropout_hold ) return;
+  if( !net->trainer.dropout )
+    zTensorSetAll( g->_mask, 1 );
+  else if( draw )
+    _nzGanglionDrawMask( g );
 }
 
 /* inputs of a ganglion. */
@@ -205,13 +246,13 @@ static void _nzGanglionStep(nzGanglion *g, double dt)
   double x[NZ_DYN_STATE_MAX];
   int k, i, p, q, ns, off;
 
-  k = g->dyn->state_num;
+  k = nzDynStateNum( &g->dyn );
   ns = _nzGanglionNS( g );
   for( i=0; i<nzGanglionNeuronNum(g); i++ )
     for( p=0; p<g->_sp_num; p++ ){
       off = i*ns + g->_sp_off[p];
       for( q=0; q<k; q++ ) x[q] = g->x->buf[q*g->x->stride[0]+off];
-      nzDynStep( g->dyn, g->dyn_prm, x, g->z->buf[off], dt, x );
+      nzDynStep( &g->dyn, x, g->z->buf[off], dt, x );
       for( q=0; q<k; q++ ) g->x->buf[q*g->x->stride[0]+off] = x[q];
     }
 }
@@ -234,8 +275,10 @@ void nzNetRefresh(nzNet *net)
     zTensorRingZero( &g->_zh );
     if( g->_xh.data ) zTensorRingZero( &g->_xh );
     zTensorRingZero( &g->_gyh );
+    if( g->_mh.data ) zTensorRingZero( &g->_mh );
   }
   net->_t = 0;
+  net->_dropout_t = 0;
 }
 
 /* advance a network by one time step. */
@@ -243,24 +286,37 @@ void nzNetUpdate(nzNet *net)
 {
   nzGanglion *g;
   int i;
+  bool draw = false;
 
 #ifdef __NEUZ_DEBUG
   nzNetCheck( net );
 #endif /* __NEUZ_DEBUG */
+  if( !net->_dropout_hold ){
+    if( !net->trainer.dropout )
+      net->_dropout_t = 0;
+    else{
+      draw = net->_dropout_t == 0;
+      if( ++net->_dropout_t >= net->trainer.dropout_period ) net->_dropout_t = 0;
+    }
+  }
   for( i=0; i<net->ganglion_num; i++ ){
     g = net->_order[i];
     if( g->type != NZ_GANGLION_NORMAL ) continue;
-    if( g->dyn ){
+    if( nzGanglionHasDyn( g ) ){
       _nzGanglionOutput( g, g->x->buf, g->y->buf );
     } else{
       _nzGanglionInput( g );
       _nzGanglionOutput( g, g->z->buf, g->y->buf );
     }
     _nzGanglionMaskDisabled( g, g->y->buf );
+    if( g->_mask ){
+      _nzGanglionUpdateMask( net, g, draw );
+      _nzGanglionApplyMask( g, g->y->buf );
+    }
   }
   for( i=0; i<net->ganglion_num; i++ ){
     g = net->_order[i];
-    if( !g->dyn ) continue;
+    if( !nzGanglionHasDyn( g ) ) continue;
     _nzGanglionInput( g );
     zTensorRingPush( &g->_xh, g->x );
     _nzGanglionStep( g, net->dt );
@@ -269,6 +325,7 @@ void nzNetUpdate(nzNet *net)
     g = net->_order[i];
     zTensorRingPush( &g->_zh, g->z );
     zTensorRingPush( &g->_yh, g->y );
+    if( g->_mh.data ) zTensorRingPush( &g->_mh, g->_mask );
   }
   net->_t++;
 }
@@ -282,6 +339,7 @@ zMat nzNetJacobian(nzNet *net, const nzGanglion *in, const nzGanglion *out, zMat
 {
   nzGanglion *g;
   nzNerve *nerve;
+  double *y;
   int nin, nout, e, i, j, k, p, ns;
 
   nin = zTensorElemNum( in->y );
@@ -302,11 +360,17 @@ zMat nzNetJacobian(nzNet *net, const nzGanglion *in, const nzGanglion *out, zMat
         nerve = g->_in[k];
         if( nerve->delay == 0 ) _nzNerveForward( nerve, nerve->src->_dy->buf, g->_gz->buf );
       }
+      y = g->y->buf;
+      if( g->_mask ){ /* outputs before dropout */
+        _nzGanglionOutput( g, g->z->buf, g->_y0->buf );
+        y = g->_y0->buf;
+      }
       ns = _nzGanglionNS( g );
       for( p=0; p<g->_sp_num; p++ )
-        g->func->jvp( nzGanglionNeuronNum(g), g->z->buf+g->_sp_off[p], g->y->buf+g->_sp_off[p],
-          g->_gz->buf+g->_sp_off[p], g->_dy->buf+g->_sp_off[p], ns, g->func_prm );
+        nzFuncJVP( &g->func, nzGanglionNeuronNum(g), g->z->buf+g->_sp_off[p], y+g->_sp_off[p],
+          g->_gz->buf+g->_sp_off[p], g->_dy->buf+g->_sp_off[p], ns );
       _nzGanglionMaskDisabled( g, g->_dy->buf );
+      if( g->_mask ) _nzGanglionApplyMask( g, g->_dy->buf );
     }
     ns = _nzGanglionNS( out );
     for( j=0; j<nout; j++ )
@@ -341,9 +405,9 @@ double nzNetCost(const nzNet *net)
   for( i=0; i<net->ganglion_num; i++ ){
     g = net->ganglion[i];
     fwd += zTensorElemNum( g->z );
-    if( g->dyn ){
-      k = g->dyn->state_num;
-      dyn += zTensorElemNum( g->z ) * nzDynSubstepNum( g->dyn, g->dyn_prm, net->dt ) * k * k;
+    if( nzGanglionHasDyn( g ) ){
+      k = nzDynStateNum( &g->dyn );
+      dyn += zTensorElemNum( g->z ) * nzDynSubstepNum( &g->dyn, net->dt ) * k * k;
     }
     if( g->rls ){
       n = zTensorShape( g->rls->P, 0 );
@@ -352,5 +416,5 @@ double nzNetCost(const nzNet *net)
   }
   /* the backward pass costs twice the forward pass (gradients of weights and of sources) for each step
    * in the window, and the dynamics are recomputed in the vector-Jacobian products. */
-  return fwd + dyn + net->bptt_h * ( 2 * fwd + 2 * dyn ) + rls;
+  return fwd + dyn + net->trainer.bptt_h * ( 2 * fwd + 2 * dyn ) + rls;
 }

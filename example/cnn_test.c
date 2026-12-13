@@ -30,12 +30,12 @@ int main(int argc, char *argv[])
   c1 = nzNetAddGanglion( net, "c1", 4, 1, &len1, "relu" );        /* 4 channels */
   c2 = nzNetAddGanglion( net, "c2", 4, 1, &len2, "relu" );        /* 4 channels, stride 2 */
   out = nzNetAddGanglion( net, "class", 2, 0, NULL, "softmax" );
-  nzNetAddConvNerve( net, in, c1, 0, &k3, NULL, NULL, NULL, NULL, NULL );
-  nzNetAddConvNerve( net, c1, c2, 0, &k4, &s2, NULL, NULL, NULL, NULL );
-  nzNetAddNerve( net, c2, out, 0, NULL, false, NULL, NULL );      /* fully connected */
-  nzNetAddNerve( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
+  nzNetConnectGangliaConv( net, in, c1, 0, &k3, NULL, NULL, NULL, NULL, NULL );
+  nzNetConnectGangliaConv( net, c1, c2, 0, &k4, &s2, NULL, NULL, NULL, NULL );
+  nzNetConnectGanglia( net, c2, out, 0, NULL, false, NULL, NULL );      /* fully connected */
+  nzNetConnectGanglia( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
   nzNetSetLoss( net, out, "crossentropy", NULL );
-  nzNetOpt(net)->rate = 0.003;
+  nzNetTrainer(net)->rate = 0.003;
   for( k=0; k<20000; k++ ){
     nzNetRefresh( net );
     type = sample( u );
@@ -43,7 +43,7 @@ int main(int argc, char *argv[])
     zTensorElem1NC( nzGanglionTarget(out), 0 ) = type == 0 ? 1 : 0;
     zTensorElem1NC( nzGanglionTarget(out), 1 ) = type == 1 ? 1 : 0;
     nzNetUpdate( net );
-    nzNetAdapt( net );
+    nzNetTrain( net );
   }
   for( correct=0, k=0; k<1000; k++ ){
     nzNetRefresh( net );

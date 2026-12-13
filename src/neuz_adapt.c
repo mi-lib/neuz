@@ -24,8 +24,8 @@ static double _nzGanglionLoss(const nzGanglion *g, double *gy)
       y = g->y->buf[off];
       t = g->target->buf[off];
       if( g->loss_weight ) w = g->loss_weight->buf[off];
-      l += g->loss->f( y, t, w, g->loss_prm );
-      if( gy ) gy[off] += g->loss->grad( y, t, w, g->loss_prm );
+      l += nzLossF( &g->loss, y, t, w );
+      if( gy ) gy[off] += nzLossGrad( &g->loss, y, t, w );
     }
   }
   return l;
@@ -38,7 +38,7 @@ double nzNetLoss(const nzNet *net)
   int i;
 
   for( i=0; i<net->ganglion_num; i++ )
-    if( net->ganglion[i]->loss ) l += _nzGanglionLoss( net->ganglion[i], NULL );
+    if( nzGanglionHasLoss( net->ganglion[i] ) ) l += _nzGanglionLoss( net->ganglion[i], NULL );
   return l;
 }
 
@@ -77,14 +77,29 @@ static void _nzGanglionMaskDisabledAdjoint(nzGanglion *g, double *gz)
       for( p=0; p<g->_sp_num; p++ ) gz[i*ns+g->_sp_off[p]] = 0;
 }
 
-/* vector-Jacobian product of the output function of a ganglion: gz = (dF/dz)^T gy. */
-static void _nzGanglionOutputVJP(nzGanglion *g, const double *z, const double *y, const double *gy, double *gz)
+/* vector-Jacobian product of the output function of a ganglion at k steps before: gz = (dF/dz)^T gy.
+ * For a ganglion with dropout, the outputs are y = m F(z) with the mask m, so that gz = (dF/dz)^T (m gy),
+ * where F(z) is recomputed, since the history keeps the outputs after dropout. */
+static void _nzGanglionOutputVJP(nzGanglion *g, int k, const double *z, const double *y, const double *gy, double *gz)
 {
-  int p, ns;
+  const double *m;
+  int i, p, ns, off;
 
   ns = _nzGanglionNS( g );
+  if( g->_mh.data ){
+    m = _nzRingSlot( &g->_mh, k );
+    for( p=0; p<g->_sp_num; p++ )
+      nzFuncF( &g->func, nzGanglionNeuronNum(g), z+g->_sp_off[p], g->_y0->buf+g->_sp_off[p], ns );
+    for( i=0; i<nzGanglionNeuronNum(g); i++ )
+      for( p=0; p<g->_sp_num; p++ ){
+        off = i*ns + g->_sp_off[p];
+        g->_dy->buf[off] = m[off] * gy[off];
+      }
+    y = g->_y0->buf;
+    gy = g->_dy->buf;
+  }
   for( p=0; p<g->_sp_num; p++ )
-    g->func->vjp( nzGanglionNeuronNum(g), z+g->_sp_off[p], y+g->_sp_off[p], gy+g->_sp_off[p], gz+g->_sp_off[p], ns, g->func_prm );
+    nzFuncVJP( &g->func, nzGanglionNeuronNum(g), z+g->_sp_off[p], y+g->_sp_off[p], gy+g->_sp_off[p], gz+g->_sp_off[p], ns );
   _nzGanglionMaskDisabledAdjoint( g, gz );
 }
 
@@ -94,7 +109,7 @@ static void _nzGanglionStepVJP(nzGanglion *g, int k, double dt, double *work)
   double x[NZ_DYN_STATE_MAX], gxn[NZ_DYN_STATE_MAX], gx[NZ_DYN_STATE_MAX], *xb, *zb, gz;
   int ks, i, p, q, ns, off, xs;
 
-  ks = g->dyn->state_num;
+  ks = nzDynStateNum( &g->dyn );
   ns = _nzGanglionNS( g );
   xs = g->x->stride[0];
   xb = _nzRingSlot( &g->_xh, k );
@@ -108,7 +123,7 @@ static void _nzGanglionStepVJP(nzGanglion *g, int k, double dt, double *work)
         gx[q] = 0;
       }
       gz = 0;
-      nzDynStepVJP( g->dyn, g->dyn_prm, x, zb[off], dt, gxn, gx, &gz, work );
+      nzDynStepVJP( &g->dyn, x, zb[off], dt, gxn, gx, &gz, work );
       for( q=0; q<ks; q++ ) g->_gx->buf[q*xs+off] += gx[q];
       g->_gz->buf[off] = gz;
     }
@@ -129,11 +144,11 @@ double _nzNetBackward(nzNet *net, bool accumulate)
   double l = 0;
   int i, j, p, k, kmax, ns, off;
 
-  kmax = net->_t < net->bptt_h ? net->_t : net->bptt_h;
+  kmax = net->_t < net->trainer.bptt_h ? net->_t : net->trainer.bptt_h;
   for( i=0; i<net->ganglion_num; i++ ){
     g = net->ganglion[i];
     zTensorRingZero( &g->_gyh );
-    if( g->dyn ){
+    if( nzGanglionHasDyn( g ) ){
       zTensorZero( g->_gx );
       zTensorZero( g->_gxn );
     }
@@ -141,12 +156,12 @@ double _nzNetBackward(nzNet *net, bool accumulate)
   if( kmax == 0 ) return nzNetLoss( net );
   for( i=0; i<net->ganglion_num; i++ ){
     g = net->ganglion[i];
-    if( g->loss ) l += _nzGanglionLoss( g, _nzRingSlot( &g->_gyh, 0 ) );
+    if( nzGanglionHasLoss( g ) ) l += _nzGanglionLoss( g, _nzRingSlot( &g->_gyh, 0 ) );
   }
   for( k=0; k<kmax; k++ ){
     for( i=0; i<net->ganglion_num; i++ ){ /* (1) */
       g = net->_order[i];
-      if( !g->dyn ) continue;
+      if( !nzGanglionHasDyn( g ) ) continue;
       if( k == 0 )
         zTensorZero( g->_gz );
       else
@@ -157,13 +172,13 @@ double _nzNetBackward(nzNet *net, bool accumulate)
     for( i=net->ganglion_num-1; i>=0; i-- ){ /* (2) */
       g = net->_order[i];
       if( !_nzGanglionIsStatic( g ) ) continue;
-      _nzGanglionOutputVJP( g, _nzRingSlot( &g->_zh, k ), _nzRingSlot( &g->_yh, k ), _nzRingSlot( &g->_gyh, k ), g->_gz->buf );
+      _nzGanglionOutputVJP( g, k, _nzRingSlot( &g->_zh, k ), _nzRingSlot( &g->_yh, k ), _nzRingSlot( &g->_gyh, k ), g->_gz->buf );
       _nzGanglionBackwardNerves( g, k, kmax, accumulate );
     }
     for( i=0; i<net->ganglion_num; i++ ){ /* (3) */
       g = net->_order[i];
-      if( !g->dyn ) continue;
-      _nzGanglionOutputVJP( g, _nzRingSlot( &g->_xh, k ), _nzRingSlot( &g->_yh, k ), _nzRingSlot( &g->_gyh, k ), g->_gz->buf );
+      if( !nzGanglionHasDyn( g ) ) continue;
+      _nzGanglionOutputVJP( g, k, _nzRingSlot( &g->_xh, k ), _nzRingSlot( &g->_yh, k ), _nzRingSlot( &g->_gyh, k ), g->_gz->buf );
       ns = _nzGanglionNS( g );
       for( j=0; j<nzGanglionNeuronNum(g); j++ ) /* gx_0 += gz */
         for( p=0; p<g->_sp_num; p++ ){
@@ -183,7 +198,7 @@ double nzNetBackward(nzNet *net)
   double l;
 
   l = _nzNetBackward( net, true );
-  net->_adapt_count++;
+  net->_grad_count++;
   return l;
 }
 
@@ -193,7 +208,7 @@ void nzNetClearGrad(nzNet *net)
   int i;
 
   for( i=0; i<net->synapse_num; i++ ) zTensorZero( net->synapse[i]->g );
-  net->_adapt_count = 0;
+  net->_grad_count = 0;
 }
 
 /* update weights by the optimizer with the accumulated gradient. */
@@ -203,21 +218,21 @@ void nzNetApplyGrad(nzNet *net)
   double gscale, norm = 0;
   int i;
 
-  if( net->_adapt_count == 0 ) return;
-  gscale = 1.0 / net->_adapt_count;
-  if( net->opt.clip > 0 ){
+  if( net->_grad_count == 0 ) return;
+  gscale = 1.0 / net->_grad_count;
+  if( net->trainer.clip > 0 ){
     for( i=0; i<net->synapse_num; i++ ){
       syn = net->synapse[i];
       if( _nzSynapseIsTrainable( syn ) && !syn->_rls ) norm += zTensorSqrSum( syn->g );
     }
     norm = sqrt( norm ) * gscale;
-    if( norm > net->opt.clip ) gscale *= net->opt.clip / norm;
+    if( norm > net->trainer.clip ) gscale *= net->trainer.clip / norm;
   }
-  net->opt.step++;
+  net->trainer.step++;
   for( i=0; i<net->synapse_num; i++ ){
     syn = net->synapse[i];
     if( _nzSynapseIsTrainable( syn ) && !syn->_rls )
-      nzOptUpdate( &net->opt, syn->w, syn->g, gscale, syn->rate_scale, syn->m, syn->v );
+      nzTrainerUpdate( &net->trainer, syn->w, syn->g, gscale, syn->rate_scale, syn->m, syn->v );
   }
   nzNetClearGrad( net );
 }
@@ -264,7 +279,7 @@ static void _nzGanglionUpdateRLS(nzGanglion *g)
   for( i=0; i<nzGanglionNeuronNum(g); i++ ){
     if( nzGanglionNeuronIsDisabled( g, i ) ) continue;
     w = g->loss_weight ? g->loss_weight->buf[i] : 1;
-    e = -g->loss->grad( g->y->buf[i], g->target->buf[i], w, g->loss_prm ) / den;
+    e = -nzLossGrad( &g->loss, g->y->buf[i], g->target->buf[i], w ) / den;
     for( off=0, k=0; k<g->_in_num; k++ ){
       nerve = g->_in[k];
       if( !_nzSynapseIsTrainable( nerve->syn ) ) continue;
@@ -286,12 +301,12 @@ void nzNetUpdateRLS(nzNet *net)
 }
 
 /* online learning in a time step. */
-double nzNetAdapt(nzNet *net)
+double nzNetTrain(nzNet *net)
 {
   double l;
 
   l = nzNetBackward( net );
   nzNetUpdateRLS( net );
-  if( net->_adapt_count >= net->bptt_k ) nzNetApplyGrad( net );
+  if( net->_grad_count >= net->trainer.bptt_k ) nzNetApplyGrad( net );
   return l;
 }

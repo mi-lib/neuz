@@ -63,3 +63,14 @@ const nzLossCom *nzLossQuery(const char *name)
   ZRUNERROR( NZ_ERR_UNKNOWN_LOSS, name );
   return NULL;
 }
+
+/* set a loss function with parameters. */
+nzLoss *nzLossSet(nzLoss *loss, const nzLossCom *com, const double *prm)
+{
+  int i;
+
+  loss->com = com;
+  for( i=0; i<NZ_LOSS_PRM_NUM; i++ )
+    loss->prm[i] = !com ? 0 : prm && i < com->prm_num ? prm[i] : com->prm_default[i];
+  return loss;
+}

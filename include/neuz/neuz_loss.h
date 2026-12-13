@@ -24,14 +24,14 @@ __BEGIN_DECLS
  * \a f computes l(y, t, w), and \a grad computes dl/dy.
  * \a prm is an array of NZ_LOSS_PRM_NUM parameters, the default values of which are \a prm_default.
  */
-typedef struct{
+ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzLossCom ){
   const char *typestr;
   int prm_num;
   const char *prm_name[NZ_LOSS_PRM_NUM];
   double prm_default[NZ_LOSS_PRM_NUM];
   double (* f)(double y, double t, double w, const double *prm);
   double (* grad)(double y, double t, double w, const double *prm);
-} nzLossCom;
+};
 
 /*! \brief built-in loss functions.
  *
@@ -58,6 +58,31 @@ __NEUZ_EXPORT const nzLossCom nz_loss_linear;
  * found.
  */
 __NEUZ_EXPORT const nzLossCom *nzLossQuery(const char *name);
+
+/*! \struct nzLoss
+ * \brief loss function with parameters.
+ *
+ * \a com is the loss function (the null pointer for no loss), and \a prm is the array of its parameters.
+ */
+ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzLoss ){
+  const nzLossCom *com;
+  double prm[NZ_LOSS_PRM_NUM];
+};
+
+#define nzLossIsNone(loss)       ( (loss)->com == NULL )
+#define nzLossTypeStr(loss)      (loss)->com->typestr
+#define nzLossPrmNum(loss)       (loss)->com->prm_num
+#define nzLossF(loss,y,t,w)      (loss)->com->f( y, t, w, (loss)->prm )
+#define nzLossGrad(loss,y,t,w)   (loss)->com->grad( y, t, w, (loss)->prm )
+
+/*! \brief set a loss function with parameters.
+ *
+ * nzLossSet() sets a loss function \a com with parameters \a prm (the default values if the null
+ * pointer is given) to \a loss. If \a com is the null pointer, \a loss becomes no loss.
+ * \return
+ * nzLossSet() returns \a loss.
+ */
+__NEUZ_EXPORT nzLoss *nzLossSet(nzLoss *loss, const nzLossCom *com, const double *prm);
 
 __END_DECLS
 

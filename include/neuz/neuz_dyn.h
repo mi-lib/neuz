@@ -32,7 +32,7 @@ __BEGIN_DECLS
  * \a prm is an array of \a prm_num parameters, the default values of which are \a prm_default.
  * \a func_default is the name of the default output function.
  */
-typedef struct{
+ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzDynCom ){
   const char *typestr;
   int state_num;
   int prm_num;
@@ -43,7 +43,7 @@ typedef struct{
   double (* dtmax)(const double *prm);
   void (* f)(const double *x, double z, double *dx, const double *prm);
   void (* jac)(const double *x, double z, double *jx, double *jz, const double *prm);
-} nzDynCom;
+};
 
 /*! \brief built-in dynamics of neurons.
  *
@@ -81,13 +81,38 @@ __NEUZ_EXPORT const nzDynCom nz_dyn_hh;
  */
 __NEUZ_EXPORT const nzDynCom *nzDynQuery(const char *name);
 
+/*! \struct nzDyn
+ * \brief dynamics with parameters.
+ *
+ * \a com is the dynamics (the null pointer for no dynamics), and \a prm is the array of its parameters.
+ */
+ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzDyn ){
+  const nzDynCom *com;
+  double prm[NZ_DYN_PRM_MAX];
+};
+
+#define nzDynIsNone(dyn)   ( (dyn)->com == NULL )
+#define nzDynTypeStr(dyn)  (dyn)->com->typestr
+#define nzDynPrmNum(dyn)   (dyn)->com->prm_num
+#define nzDynStateNum(dyn) (dyn)->com->state_num
+#define nzDynInit(dyn,x)   (dyn)->com->init( x, (dyn)->prm )
+
+/*! \brief set dynamics with parameters.
+ *
+ * nzDynSet() sets dynamics \a com with parameters \a prm (the default values if the null pointer is
+ * given) to \a dyn. If \a com is the null pointer, \a dyn becomes no dynamics.
+ * \return
+ * nzDynSet() returns \a dyn.
+ */
+__NEUZ_EXPORT nzDyn *nzDynSet(nzDyn *dyn, const nzDynCom *com, const double *prm);
+
 /*! \brief the number of Euler substeps for a time step \a dt. */
-__NEUZ_EXPORT int nzDynSubstepNum(const nzDynCom *dyn, const double *prm, double dt);
+__NEUZ_EXPORT int nzDynSubstepNum(const nzDyn *dyn, double dt);
 
 /*! \brief one time step of dynamics of a neuron.
  *
- * nzDynStep() integrates the internal states \a x of a neuron for a time step \a dt under a constant
- * input \a z, and stores the result to \a xn. \a x and \a xn can be the same.
+ * nzDynStep() integrates the internal states \a x of a neuron of dynamics \a dyn for a time step \a dt
+ * under a constant input \a z, and stores the result to \a xn. \a x and \a xn can be the same.
  *
  * nzDynStepVJP() computes the vector-Jacobian product of the step, namely, adds (dxn/dx)^T \a gxn to
  * \a gx and (dxn/dz)^T \a gxn to \a gz, where \a gxn is the adjoint of the next states.
@@ -96,23 +121,22 @@ __NEUZ_EXPORT int nzDynSubstepNum(const nzDynCom *dyn, const double *prm, double
  * \a work is an array of at least nzDynWorkSize() doubles.
  * They do not allocate memory.
  */
-__NEUZ_EXPORT void nzDynStep(const nzDynCom *dyn, const double *prm, const double *x, double z, double dt, double *xn);
-__NEUZ_EXPORT void nzDynStepVJP(const nzDynCom *dyn, const double *prm, const double *x, double z, double dt, const double *gxn, double *gx, double *gz, double *work);
-__NEUZ_EXPORT void nzDynStepJVP(const nzDynCom *dyn, const double *prm, const double *x, double z, double dt, const double *dx, double dz, double *dxn, double *work);
+__NEUZ_EXPORT void nzDynStep(const nzDyn *dyn, const double *x, double z, double dt, double *xn);
+__NEUZ_EXPORT void nzDynStepVJP(const nzDyn *dyn, const double *x, double z, double dt, const double *gxn, double *gx, double *gz, double *work);
+__NEUZ_EXPORT void nzDynStepJVP(const nzDyn *dyn, const double *x, double z, double dt, const double *dx, double dz, double *dxn, double *work);
 
 /*! \brief the size of the work array of nzDynStepVJP() and nzDynStepJVP(). */
-__NEUZ_EXPORT int nzDynWorkSize(const nzDynCom *dyn, const double *prm, double dt);
+__NEUZ_EXPORT int nzDynWorkSize(const nzDyn *dyn, double dt);
 
 /*! \brief check the consistency of the vector-Jacobian and Jacobian-vector products of dynamics.
  *
  * nzDynDotTest() checks if u^T (J v) = (J^T u)^T v for the Jacobian J of a time step \a dt of dynamics
- * \a dyn with parameters \a prm (the default values if the null pointer is given) at random states
- * around the initial states, and compares J v with the numerical derivative.
+ * \a dyn at random states around the initial states, and compares J v with the numerical derivative.
  * \return
  * nzDynDotTest() returns the true value if the relative errors are within \a tol, or the false value
  * otherwise.
  */
-__NEUZ_EXPORT bool nzDynDotTest(const nzDynCom *dyn, const double *prm, double dt, double tol);
+__NEUZ_EXPORT bool nzDynDotTest(const nzDyn *dyn, double dt, double tol);
 
 __END_DECLS
 
