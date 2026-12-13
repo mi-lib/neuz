@@ -442,9 +442,9 @@ __NEUZ_EXPORT void nzNetUpdate(nzNet *net);
  * BPTT, and accumulates it.
  * nzNetApplyGrad() updates the weights by the optimizer with the accumulated gradient, and clears it.
  * nzNetClearGrad() clears the accumulated gradient.
- * nzNetUpdateRLS() updates the weights of the nerves entering ganglia with RLS learners.
+ * nzNetTrainRLS() updates the weights of the nerves entering ganglia with RLS learners.
  * nzNetTrain() trains a network for a time step of online learning: it calls nzNetBackward() and
- * nzNetUpdateRLS(), and nzNetApplyGrad() every k calls, where k is the interval of weight updates of
+ * nzNetTrainRLS(), and nzNetApplyGrad() every k calls, where k is the interval of weight updates of
  * BPTT. Call it after nzNetUpdate() and setting the targets. For batch learning, call nzNetBackward()
  * for samples and nzNetApplyGrad() after them.
  * None of them allocates memory.
@@ -455,7 +455,7 @@ __NEUZ_EXPORT double nzNetLoss(const nzNet *net);
 __NEUZ_EXPORT double nzNetBackward(nzNet *net);
 __NEUZ_EXPORT void nzNetApplyGrad(nzNet *net);
 __NEUZ_EXPORT void nzNetClearGrad(nzNet *net);
-__NEUZ_EXPORT void nzNetUpdateRLS(nzNet *net);
+__NEUZ_EXPORT void nzNetTrainRLS(nzNet *net);
 __NEUZ_EXPORT double nzNetTrain(nzNet *net);
 
 /*! \brief the worst-case number of multiply-adds in a time step.

@@ -1,7 +1,7 @@
 /* neuZ - Neural Network Library
  * (C)Copyright, Zhidao, since 2020, all rights are reserved.
  *
- * neuz_struct - structural change of networks.
+ * neuz_net_restruct - structural change of networks.
  */
 
 #include "neuz_internal.h"

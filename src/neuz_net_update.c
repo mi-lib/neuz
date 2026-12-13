@@ -1,7 +1,7 @@
 /* neuZ - Neural Network Library
  * (C)Copyright, Zhidao, since 2020, all rights are reserved.
  *
- * neuz_update - computation of networks.
+ * neuz_net_update - computation of networks.
  */
 
 #include "neuz_internal.h"

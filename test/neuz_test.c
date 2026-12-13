@@ -560,7 +560,7 @@ void assert_rls(void)
       for( e=0, j=0; j<7; j++ ) e += zMatElemNC(r1,i,j) * b[j][q];
       if( fabs( e - ( i < 6 ? zTensorElem2NC( w, q, i ) : zTensorElem2NC( wb, q, 0 ) ) ) > 1.0e-8 * ( 1 + fabs( e ) ) ) ok = 0;
     }
-  zAssert( nzNetUpdateRLS (regularized least squares), ok );
+  zAssert( nzNetTrainRLS (regularized least squares), ok );
   zMatFree( r0 );
   zMatFree( r1 );
   /* deletion: the Schur complement equals the inverse of the reduced correlation matrix */

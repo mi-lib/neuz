@@ -1,7 +1,7 @@
 /* neuZ - Neural Network Library
  * (C)Copyright, Zhidao, since 2020, all rights are reserved.
  *
- * neuz_ztk - I/O of networks in ZTK format.
+ * neuz_net_ztk - I/O of networks in ZTK format.
  */
 
 #include "neuz_internal.h"

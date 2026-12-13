@@ -4,9 +4,8 @@ OBJ=neuz_misc.o \
 	neuz_loss.o \
 	neuz_trainer.o \
 	neuz_net.o \
-	neuz_update.o \
-	neuz_adapt.o \
-	neuz_struct.o \
-	neuz_check.o \
-	neuz_ztk.o \
-	neuz_zbd.o
+	neuz_net_update.o \
+	neuz_net_train.o \
+	neuz_net_restruct.o \
+	neuz_net_ztk.o \
+	neuz_net_zbd.o

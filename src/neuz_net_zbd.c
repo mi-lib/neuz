@@ -1,7 +1,7 @@
 /* neuZ - Neural Network Library
  * (C)Copyright, Zhidao, since 2020, all rights are reserved.
  *
- * neuz_zbd - I/O of networks in binary files.
+ * neuz_net_zbd - I/O of networks in binary files.
  */
 
 #include "neuz_internal.h"

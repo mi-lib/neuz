@@ -1,3 +1,7 @@
+2026.12.13. Added figures of the files, the data structures and a time step (neuz_files.svg, neuz_structs.svg and neuz_flow.svg). [doc]
+2026.12.13. Renamed nzNetUpdateRLS and _nzGanglionUpdateRLS to nzNetTrainRLS and _nzGanglionTrainRLS, respectively. [neuz_net, neuz_net_train]
+2026.12.13. Merged neuz_check.c (nzNetGradCheck and _nzGradCheckLoss) into neuz_net_train.c. [neuz_net_train]
+2026.12.13. Renamed neuz_update.c, neuz_adapt.c, neuz_struct.c, neuz_ztk.c and neuz_zbd.c to neuz_net_update.c, neuz_net_train.c, neuz_net_restruct.c, neuz_net_ztk.c and neuz_net_zbd.c, respectively. [neuz_net_update, neuz_net_train, neuz_net_restruct, neuz_net_ztk, neuz_net_zbd]
 2026.12.12. Added tests of dropout (units, the period of masks, gradient check, Jacobian, structural change, I/O and invalid settings). [test]
 2026.12.12. Debugged _nzIndexAlloc and _nzIndexReserve to mark the buffers as allocated for the array mode of ZEDA 1.15, which leaked the IDs and the flags of neurons. [neuz_net, neuz_struct]
 2026.12.12. Added keys dropout of [neuz::ganglion] and dropout_period of [neuz::net] in ZTK format, and the rate and the unit of dropout and the period of masks in the binary format. [neuz_ztk, neuz_zbd]
