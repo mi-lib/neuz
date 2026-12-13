@@ -3,7 +3,7 @@
 
 [neuz::net]
 name: xor
-optimizer: adam
+traintype: adam
 rate: 0.05
 
 [neuz::ganglion]

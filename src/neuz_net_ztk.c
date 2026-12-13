@@ -6,11 +6,6 @@
 
 #include "neuz_internal.h"
 
-#define NZ_ZTK_NET      "neuz::net"
-#define NZ_ZTK_GANGLION "neuz::ganglion"
-#define NZ_ZTK_SYNAPSE  "neuz::synapse"
-#define NZ_ZTK_NERVE    "neuz::nerve"
-
 /* ********************************************************** */
 /* names of synapses in files
  * ********************************************************** */
@@ -91,10 +86,418 @@ static nzSynapse *_nzNetFindSynapseFile(const nzNet *net, const char *name)
 }
 
 /* ********************************************************** */
-/* output
+/* data handed to the callbacks of ZTK properties
  * ********************************************************** */
 
-/* print an array of integers of IDs of neurons. */
+/* The callbacks read the attributes of a tag that are needed before an object is created or found (the
+ * name, the size of a ganglion, the source and the destination of a nerve, etc.) into this data, and
+ * apply the other keys to the object (g, syn or nerve). For output, flags tells what to print. */
+typedef struct{
+  nzNet *net;
+  int flags;
+  const char *dir;
+  /* attributes of the current tag */
+  char name[BUFSIZ];
+  bool named;
+  int type, n, nsp, *spatial;
+  bool sized;
+  nzGanglion *g;
+  nzSynapse *syn;
+  nzNerve *nerve;
+  nzGanglion *src, *dst;
+  int delay;
+  bool transpose;
+  char synname[BUFSIZ];
+  int *ksize, *stride, *pad;
+  int nksize, nstride, npad;
+} _nzZTKData;
+
+#define _nzZTKDataPtr(obj) ( (_nzZTKData *)(obj) )
+#define _nzZTKNet(obj)     _nzZTKDataPtr(obj)->net
+#define _nzZTKTrainer(obj) ( &_nzZTKNet(obj)->trainer )
+#define _nzZTKGanglion(obj) _nzZTKDataPtr(obj)->g
+#define _nzZTKSynapse(obj) _nzZTKDataPtr(obj)->syn
+#define _nzZTKNerve(obj)   _nzZTKDataPtr(obj)->nerve
+
+/* initialize data of ZTK properties. */
+static void _nzZTKDataInit(_nzZTKData *data, nzNet *net, int flags, const char *dir)
+{
+  memset( data, 0, sizeof(_nzZTKData) );
+  data->net = net;
+  data->flags = flags;
+  data->dir = dir;
+}
+
+/* reset the attributes of a tag. */
+static void _nzZTKDataReset(_nzZTKData *data)
+{
+  zFree( data->spatial );
+  zFree( data->ksize );
+  zFree( data->stride );
+  zFree( data->pad );
+  data->name[0] = data->synname[0] = '\0';
+  data->named = data->sized = data->transpose = false;
+  data->type = NZ_GANGLION_NORMAL;
+  data->n = data->nsp = data->delay = 0;
+  data->nksize = data->nstride = data->npad = 0;
+  data->g = NULL;
+  data->syn = NULL;
+  data->nerve = NULL;
+  data->src = data->dst = NULL;
+}
+
+/* evaluate keys of the current tag; a tag without keys is accepted. */
+static void *_nzZTKEvalKey(void *obj, ZTK *ztk, const ZTKPrp prp[], size_t prpnum)
+{
+  return ZTKKeyRewind( ztk ) ? ZTKEvalKey( obj, NULL, ztk, prp, prpnum ) : obj;
+}
+#define __nzZTKEvalKey(obj,ztk,prp) _nzZTKEvalKey( obj, ztk, prp, _ZTKPrpNum(prp) )
+
+/* read up to n real values of the current key. */
+static int _nzZTKDoubles(ZTK *ztk, double *val, int n)
+{
+  int i;
+
+  for( i=0; i<n && ZTKValPtr(ztk); i++ ) val[i] = ZTKDouble( ztk );
+  return i;
+}
+
+/* read all integer values of the current key into a newly allocated array. */
+static int *_nzZTKInts(ZTK *ztk, int *n)
+{
+  int *val, i;
+
+  if( ( *n = ZTKKeyFieldSize( ztk ) ) <= 0 ) return NULL;
+  if( !( val = zAlloc( int, *n ) ) ){
+    ZALLOCERROR();
+    return NULL;
+  }
+  for( i=0; i<*n; i++ ) val[i] = ZTKInt( ztk );
+  return val;
+}
+
+/* print a type and its parameters. */
+static void _nzZTKFPrintType(FILE *fp, const char *typestr, const double *prm, int n)
+{
+  int i;
+
+  fprintf( fp, "%s", typestr );
+  for( i=0; i<n; i++ ) fprintf( fp, " %.17g", prm[i] );
+  fprintf( fp, "\n" );
+}
+
+/* print integer values. */
+static void _nzZTKFPrintInts(FILE *fp, const int *val, int n)
+{
+  int i;
+
+  for( i=0; i<n; i++ ) fprintf( fp, i == 0 ? "%d" : " %d", val[i] );
+  fprintf( fp, "\n" );
+}
+
+/* store the name of a tag. */
+static void *_nzZTKNameFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  zStrCopy( _nzZTKDataPtr(obj)->name, ZTKVal(ztk), BUFSIZ );
+  _nzZTKDataPtr(obj)->named = true;
+  return obj;
+}
+
+/* ********************************************************** */
+/* [neuz::net]
+ * ********************************************************** */
+
+static void *_nzNetNameFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  zNameFree( _nzZTKNet(obj) );
+  return zNameSet( _nzZTKNet(obj), ZTKVal(ztk) ) ? obj : NULL;
+}
+static void *_nzNetDTFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKNet(obj)->dt = ZTKDouble( ztk );
+  return obj;
+}
+static void *_nzNetBPTTFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKTrainer(obj)->bptt_k = ZTKInt( ztk );
+  _nzZTKTrainer(obj)->bptt_h = ZTKInt( ztk );
+  if( _nzZTKTrainer(obj)->bptt_k < 1 || _nzZTKTrainer(obj)->bptt_h < 1 ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_NET_BPTT, ZTK_TAG_NEUZ_NET );
+    return NULL;
+  }
+  return obj;
+}
+static void *_nzNetTrainTypeFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  int type;
+
+  if( ( type = nzTrainerTypeQuery( ZTKVal(ztk) ) ) < 0 ){
+    ZRUNERROR( NZ_ERR_UNKNOWN_OPT, ZTKVal(ztk) );
+    return NULL;
+  }
+  _nzZTKTrainer(obj)->type = type;
+  return obj;
+}
+static void *_nzNetBetaFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKTrainer(obj)->beta1 = ZTKDouble( ztk );
+  if( ZTKValPtr(ztk) ) _nzZTKTrainer(obj)->beta2 = ZTKDouble( ztk );
+  return obj;
+}
+static void *_nzNetScheduleFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  int sched;
+
+  if( ( sched = nzTrainerSchedQuery( ZTKVal(ztk) ) ) < 0 ){
+    ZRUNERROR( NZ_ERR_UNKNOWN_SCHED, ZTKVal(ztk) );
+    return NULL;
+  }
+  _nzZTKTrainer(obj)->sched = sched;
+  ZTKValNext( ztk );
+  _nzZTKDoubles( ztk, _nzZTKTrainer(obj)->sched_prm, 2 );
+  return obj;
+}
+static void *_nzNetDropoutPeriodFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  if( ( _nzZTKTrainer(obj)->dropout_period = ZTKInt( ztk ) ) < 1 ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_NET_DROPOUT_PERIOD, ZTK_TAG_NEUZ_NET );
+    return NULL;
+  }
+  return obj;
+}
+static void *_nzNetStepFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKTrainer(obj)->step = ZTKInt( ztk );
+  return obj;
+}
+
+static bool _nzNetNameFPrintZTK(FILE *fp, int i, const void *obj){
+  if( !zNamePtr(_nzZTKNet(obj)) ) return false;
+  fprintf( fp, "%s\n", zNamePtr(_nzZTKNet(obj)) );
+  return true;
+}
+static bool _nzNetDTFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%.17g\n", _nzZTKNet(obj)->dt );
+  return true;
+}
+static bool _nzNetBPTTFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%d %d\n", _nzZTKTrainer(obj)->bptt_k, _nzZTKTrainer(obj)->bptt_h );
+  return true;
+}
+static bool _nzNetTrainTypeFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%s\n", nzTrainerTypeStr( _nzZTKTrainer(obj)->type ) );
+  return true;
+}
+static bool _nzNetBetaFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%.17g %.17g\n", _nzZTKTrainer(obj)->beta1, _nzZTKTrainer(obj)->beta2 );
+  return true;
+}
+static bool _nzNetScheduleFPrintZTK(FILE *fp, int i, const void *obj){
+  _nzZTKFPrintType( fp, nzTrainerSchedStr( _nzZTKTrainer(obj)->sched ), _nzZTKTrainer(obj)->sched_prm, 2 );
+  return true;
+}
+static bool _nzNetDropoutPeriodFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%d\n", _nzZTKTrainer(obj)->dropout_period );
+  return true;
+}
+static bool _nzNetStepFPrintZTK(FILE *fp, int i, const void *obj){
+  if( !( _nzZTKDataPtr(obj)->flags & NZ_SAVE_LEARNING ) ) return false;
+  fprintf( fp, "%d\n", _nzZTKTrainer(obj)->step );
+  return true;
+}
+
+/* keys of real values of the setting of training. */
+#define _NZ_ZTK_TRAINER_DOUBLE(Name,member) \
+static void *_nzNet##Name##FromZTK(void *obj, int i, void *arg, ZTK *ztk){ \
+  _nzZTKTrainer(obj)->member = ZTKDouble( ztk ); \
+  return obj; \
+} \
+static bool _nzNet##Name##FPrintZTK(FILE *fp, int i, const void *obj){ \
+  fprintf( fp, "%.17g\n", _nzZTKTrainer(obj)->member ); \
+  return true; \
+}
+_NZ_ZTK_TRAINER_DOUBLE( Rate, rate )
+_NZ_ZTK_TRAINER_DOUBLE( Momentum, momentum )
+_NZ_ZTK_TRAINER_DOUBLE( Eps, eps )
+_NZ_ZTK_TRAINER_DOUBLE( Decay, decay )
+_NZ_ZTK_TRAINER_DOUBLE( Clip, clip )
+
+static const ZTKPrp __ztk_prp_neuz_net[] = {
+  { ZTK_KEY_NEUZ_NET_NAME,           1, _nzNetNameFromZTK,          _nzNetNameFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_DT,             1, _nzNetDTFromZTK,            _nzNetDTFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_BPTT,           1, _nzNetBPTTFromZTK,          _nzNetBPTTFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_TRAINTYPE,      1, _nzNetTrainTypeFromZTK,     _nzNetTrainTypeFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_RATE,           1, _nzNetRateFromZTK,          _nzNetRateFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_MOMENTUM,       1, _nzNetMomentumFromZTK,      _nzNetMomentumFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_BETA,           1, _nzNetBetaFromZTK,          _nzNetBetaFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_EPS,            1, _nzNetEpsFromZTK,           _nzNetEpsFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_DECAY,          1, _nzNetDecayFromZTK,         _nzNetDecayFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_CLIP,           1, _nzNetClipFromZTK,          _nzNetClipFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_SCHEDULE,       1, _nzNetScheduleFromZTK,      _nzNetScheduleFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_DROPOUT_PERIOD, 1, _nzNetDropoutPeriodFromZTK, _nzNetDropoutPeriodFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_STEP,           1, _nzNetStepFromZTK,          _nzNetStepFPrintZTK },
+};
+
+/* read a network from a binary file. */
+static void *_nzNetZBDFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  char path[BUFSIZ];
+  const char *dir;
+
+  if( ( dir = _nzZTKDataPtr(obj)->dir ) && *dir && ZTKVal(ztk)[0] != '/' ){
+    zStrCopy( path, dir, BUFSIZ );
+    zStrCat( path, "/", BUFSIZ );
+    zStrCat( path, ZTKVal(ztk), BUFSIZ );
+  } else
+    zStrCopy( path, ZTKVal(ztk), BUFSIZ );
+  return ( _nzZTKNet(obj) = nzNetReadZBD( path ) ) ? obj : NULL;
+}
+
+static const ZTKPrp __ztk_prp_neuz_net_zbd[] = {
+  { ZTK_KEY_NEUZ_NET_ZBD, 1, _nzNetZBDFromZTK, NULL },
+};
+
+static void *_nzNetZBDTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return __nzZTKEvalKey( obj, ztk, __ztk_prp_neuz_net_zbd );
+}
+static void *_nzNetTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return __nzZTKEvalKey( obj, ztk, __ztk_prp_neuz_net );
+}
+static bool _nzNetTagFPrintZTK(FILE *fp, int i, const void *obj){
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_net );
+  fprintf( fp, "\n" );
+  return true;
+}
+
+/* ********************************************************** */
+/* [neuz::ganglion]
+ * ********************************************************** */
+
+/* keys read before a ganglion is created or found. */
+static void *_nzGanglionTypeFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  if( ZTKValCmp( ztk, "input" ) ) _nzZTKDataPtr(obj)->type = NZ_GANGLION_INPUT; else
+  if( !ZTKValCmp( ztk, "normal" ) ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_TYPE, _nzZTKDataPtr(obj)->name );
+    return NULL;
+  }
+  return obj;
+}
+static void *_nzGanglionSizeFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKData *data = (_nzZTKData *)obj;
+  int j;
+
+  data->n = ZTKInt( ztk );
+  if( ( data->nsp = ZTKKeyFieldSize( ztk ) - 1 ) > 0 ){
+    if( !( data->spatial = zAlloc( int, data->nsp ) ) ){
+      ZALLOCERROR();
+      return NULL;
+    }
+    for( j=0; j<data->nsp; j++ ) data->spatial[j] = ZTKInt( ztk );
+  }
+  data->sized = true;
+  return obj;
+}
+
+static bool _nzGanglionNameFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%s\n", zName(_nzZTKGanglion(obj)) );
+  return true;
+}
+static bool _nzGanglionTypeFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%s\n", _nzZTKGanglion(obj)->type == NZ_GANGLION_INPUT ? "input" : "normal" );
+  return true;
+}
+static bool _nzGanglionSizeFPrintZTK(FILE *fp, int i, const void *obj){
+  _nzZTKFPrintInts( fp, _nzZTKGanglion(obj)->z->shape, _nzZTKGanglion(obj)->z->rank );
+  return true;
+}
+
+static const ZTKPrp __ztk_prp_neuz_ganglion_head[] = {
+  { ZTK_KEY_NEUZ_GANGLION_NAME, 1, _nzZTKNameFromZTK,      _nzGanglionNameFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_TYPE, 1, _nzGanglionTypeFromZTK, _nzGanglionTypeFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_SIZE, 1, _nzGanglionSizeFromZTK, _nzGanglionSizeFPrintZTK },
+};
+
+static const ZTKPrp __ztk_prp_neuz_ganglion_name[] = {
+  { ZTK_KEY_NEUZ_GANGLION_NAME, 1, _nzZTKNameFromZTK, NULL },
+};
+
+/* the output function, the dynamics, the loss and dropout. */
+static void *_nzGanglionFuncFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  const nzFuncCom *com;
+  double prm[NZ_FUNC_PRM_NUM];
+
+  if( !( com = nzFuncQuery( ZTKVal(ztk) ) ) ) return NULL;
+  ZTKValNext( ztk );
+  memcpy( prm, com->prm_default, sizeof(double)*NZ_FUNC_PRM_NUM );
+  _nzZTKDoubles( ztk, prm, com->prm_num );
+  return _nzGanglionSetFunc( _nzZTKGanglion(obj), com->typestr, prm ) ? obj : NULL;
+}
+static void *_nzGanglionDynFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  const nzDynCom *com;
+  double prm[NZ_DYN_PRM_MAX];
+
+  if( ZTKValCmp( ztk, "none" ) ){
+    nzDynSet( &_nzZTKGanglion(obj)->dyn, NULL, NULL );
+    return obj;
+  }
+  if( !( com = nzDynQuery( ZTKVal(ztk) ) ) ) return NULL;
+  ZTKValNext( ztk );
+  memcpy( prm, com->prm_default, sizeof(double)*NZ_DYN_PRM_MAX );
+  _nzZTKDoubles( ztk, prm, com->prm_num );
+  return _nzGanglionSetDyn( _nzZTKGanglion(obj), com->typestr, prm ) ? obj : NULL;
+}
+static void *_nzGanglionLossFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  const nzLossCom *com;
+  double prm[NZ_LOSS_PRM_NUM];
+
+  if( ZTKValCmp( ztk, "none" ) )
+    return _nzGanglionSetLoss( _nzZTKGanglion(obj), NULL, NULL ) ? obj : NULL;
+  if( !( com = nzLossQuery( ZTKVal(ztk) ) ) ) return NULL;
+  ZTKValNext( ztk );
+  memcpy( prm, com->prm_default, sizeof(double)*NZ_LOSS_PRM_NUM );
+  _nzZTKDoubles( ztk, prm, com->prm_num );
+  return _nzGanglionSetLoss( _nzZTKGanglion(obj), com->typestr, prm ) ? obj : NULL;
+}
+static void *_nzGanglionDropoutFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  nzGanglion *g;
+
+  g = _nzZTKGanglion(obj);
+  g->dropout = ZTKDouble( ztk );
+  g->dropout_unit = NZ_DROPOUT_ELEM;
+  if( ZTKValPtr(ztk) && ( g->dropout_unit = _nzDropoutUnitQuery( ZTKVal(ztk) ) ) < 0 ) return NULL;
+  if( !( g->dropout >= 0 && g->dropout < 1 ) || ( g->dropout > 0 && g->type != NZ_GANGLION_NORMAL ) ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_DROPOUT, zName(g) );
+    return NULL;
+  }
+  return obj;
+}
+
+static bool _nzGanglionFuncFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzFunc *func = &_nzZTKGanglion(obj)->func;
+
+  _nzZTKFPrintType( fp, nzFuncTypeStr( func ), func->prm, nzFuncPrmNum( func ) );
+  return true;
+}
+static bool _nzGanglionDynFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzDyn *dyn = &_nzZTKGanglion(obj)->dyn;
+
+  if( nzDynIsNone( dyn ) ) return false;
+  _nzZTKFPrintType( fp, nzDynTypeStr( dyn ), dyn->prm, nzDynPrmNum( dyn ) );
+  return true;
+}
+static bool _nzGanglionLossFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzLoss *loss = &_nzZTKGanglion(obj)->loss;
+
+  if( nzLossIsNone( loss ) ) return false;
+  _nzZTKFPrintType( fp, nzLossTypeStr( loss ), loss->prm, nzLossPrmNum( loss ) );
+  return true;
+}
+static bool _nzGanglionDropoutFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzGanglion *g = _nzZTKGanglion(obj);
+
+  if( g->dropout <= 0 ) return false;
+  fprintf( fp, "%.17g %s\n", g->dropout, _nzDropoutUnitStr( g->dropout_unit ) );
+  return true;
+}
+
+static const ZTKPrp __ztk_prp_neuz_ganglion_func[] = {
+  { ZTK_KEY_NEUZ_GANGLION_FUNC,    1, _nzGanglionFuncFromZTK,    _nzGanglionFuncFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_DYN,     1, _nzGanglionDynFromZTK,     _nzGanglionDynFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_LOSS,    1, _nzGanglionLossFromZTK,    _nzGanglionLossFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_DROPOUT, 1, _nzGanglionDropoutFromZTK, _nzGanglionDropoutFPrintZTK },
+};
+
+/* the capacity, IDs of neurons and the RLS learner, which are read after all nerves are connected. */
 static bool _nzGanglionIDIsDefault(const nzGanglion *g)
 {
   int i;
@@ -105,162 +508,451 @@ static bool _nzGanglionIDIsDefault(const nzGanglion *g)
   return true;
 }
 
-/* print a ganglion. */
-static void _nzGanglionFPrintZTK(FILE *fp, const nzGanglion *g, int flags)
-{
-  int i;
+static void *_nzGanglionCapacityFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return nzGanglionReserve( _nzZTKNet(obj), _nzZTKGanglion(obj), ZTKInt( ztk ) ) ? obj : NULL;
+}
+static void *_nzGanglionIDFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  nzGanglion *g;
+  int j, id;
+
+  g = _nzZTKGanglion(obj);
+  if( ZTKKeyFieldSize( ztk ) != nzGanglionNeuronNum(g) ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_ID, zName(g) );
+    return NULL;
+  }
+  for( g->id_next=0, j=0; j<nzGanglionNeuronNum(g); j++ ){
+    zIndexSetElemNC( g->id, j, ( id = ZTKInt( ztk ) ) );
+    if( id >= g->id_next ) g->id_next = id + 1;
+  }
+  return obj;
+}
+static void *_nzGanglionRLSFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  double lambda, delta;
+
+  lambda = ZTKDouble( ztk );
+  delta = ZTKDouble( ztk );
+  return _nzGanglionCheckRLS( _nzZTKGanglion(obj) ) &&
+         _nzGanglionSetRLS( _nzZTKGanglion(obj), lambda, delta ) ? obj : NULL;
+}
+
+static bool _nzGanglionCapacityFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzGanglion *g = _nzZTKGanglion(obj);
+
+  if( nzGanglionNeuronCapacity(g) == nzGanglionNeuronNum(g) ) return false;
+  fprintf( fp, "%d\n", nzGanglionNeuronCapacity(g) );
+  return true;
+}
+static bool _nzGanglionIDFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzGanglion *g = _nzZTKGanglion(obj);
+
+  if( _nzGanglionIDIsDefault( g ) ) return false;
+  _nzZTKFPrintInts( fp, zIndexBufNC(g->id), nzGanglionNeuronNum(g) );
+  return true;
+}
+static bool _nzGanglionRLSFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzGanglion *g = _nzZTKGanglion(obj);
+
+  if( !g->rls ) return false;
+  fprintf( fp, "%.17g %.17g\n", g->rls->lambda, g->rls->delta );
+  return true;
+}
+
+static const ZTKPrp __ztk_prp_neuz_ganglion_learning[] = {
+  { ZTK_KEY_NEUZ_GANGLION_CAPACITY, 1, _nzGanglionCapacityFromZTK, _nzGanglionCapacityFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_ID,       1, _nzGanglionIDFromZTK,       _nzGanglionIDFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_RLS,      1, _nzGanglionRLSFromZTK,      _nzGanglionRLSFPrintZTK },
+};
+
+/* the weights of the loss and IDs that depend on the keys above. */
+static void *_nzGanglionLossWeightFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  nzGanglion *g;
+
+  g = _nzZTKGanglion(obj);
+  if( !nzGanglionHasLoss( g ) ||
+      ( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->shape, g->z->capacity ) ) ) ||
+      !zTensorCopyFromZTK( g->loss_weight, ztk ) ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_LOSSWEIGHT, zName(g) );
+    return NULL;
+  }
+  return obj;
+}
+static void *_nzGanglionNextIDFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  int id;
+
+  if( ( id = ZTKInt( ztk ) ) > _nzZTKGanglion(obj)->id_next ) _nzZTKGanglion(obj)->id_next = id;
+  return obj;
+}
+static void *_nzGanglionDisabledFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  while( ZTKValPtr(ztk) )
+    if( !nzGanglionDisableNeuron( _nzZTKGanglion(obj), ZTKInt( ztk ) ) ) return NULL;
+  return obj;
+}
+
+static bool _nzGanglionLossWeightFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzGanglion *g = _nzZTKGanglion(obj);
+
+  if( !nzGanglionHasLoss( g ) || !g->loss_weight ) return false;
+  zTensorFPrint( fp, g->loss_weight );
+  return true;
+}
+static bool _nzGanglionNextIDFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzGanglion *g = _nzZTKGanglion(obj);
+
+  if( _nzGanglionIDIsDefault( g ) ) return false;
+  fprintf( fp, "%d\n", g->id_next );
+  return true;
+}
+static bool _nzGanglionDisabledFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzGanglion *g = _nzZTKGanglion(obj);
+  int j;
   bool disabled = false;
 
-  fprintf( fp, "[%s]\n", NZ_ZTK_GANGLION );
-  fprintf( fp, "name: %s\n", zName(g) );
-  fprintf( fp, "type: %s\n", g->type == NZ_GANGLION_INPUT ? "input" : "normal" );
-  fprintf( fp, "size:" );
-  for( i=0; i<g->z->rank; i++ ) fprintf( fp, " %d", g->z->shape[i] );
-  fprintf( fp, "\n" );
-  if( nzGanglionNeuronCapacity(g) != nzGanglionNeuronNum(g) )
-    fprintf( fp, "capacity: %d\n", nzGanglionNeuronCapacity(g) );
-  fprintf( fp, "func: %s", nzFuncTypeStr( &g->func ) );
-  for( i=0; i<nzFuncPrmNum( &g->func ); i++ ) fprintf( fp, " %.17g", g->func.prm[i] );
-  fprintf( fp, "\n" );
-  if( nzGanglionHasDyn( g ) ){
-    fprintf( fp, "dyn: %s", nzDynTypeStr( &g->dyn ) );
-    for( i=0; i<nzDynPrmNum( &g->dyn ); i++ ) fprintf( fp, " %.17g", g->dyn.prm[i] );
-    fprintf( fp, "\n" );
-  }
-  if( nzGanglionHasLoss( g ) ){
-    fprintf( fp, "loss: %s", nzLossTypeStr( &g->loss ) );
-    for( i=0; i<nzLossPrmNum( &g->loss ); i++ ) fprintf( fp, " %.17g", g->loss.prm[i] );
-    fprintf( fp, "\n" );
-    if( g->loss_weight ){
-      fprintf( fp, "lossweight: " );
-      zTensorFPrint( fp, g->loss_weight );
-    }
-  }
-  if( g->rls ) fprintf( fp, "rls: %.17g %.17g\n", g->rls->lambda, g->rls->delta );
-  if( g->dropout > 0 ) fprintf( fp, "dropout: %.17g %s\n", g->dropout, _nzDropoutUnitStr( g->dropout_unit ) );
-  if( !_nzGanglionIDIsDefault( g ) ){
-    fprintf( fp, "id:" );
-    for( i=0; i<nzGanglionNeuronNum(g); i++ ) fprintf( fp, " %d", zIndexElemNC(g->id,i) );
-    fprintf( fp, "\nnextid: %d\n", g->id_next );
-  }
-  for( i=0; i<nzGanglionNeuronNum(g); i++ )
-    if( nzGanglionNeuronIsDisabled( g, i ) ){
-      if( !disabled ) fprintf( fp, "disabled:" );
-      fprintf( fp, " %d", zIndexElemNC(g->id,i) );
+  for( j=0; j<nzGanglionNeuronNum(g); j++ )
+    if( nzGanglionNeuronIsDisabled( g, j ) ){
+      fprintf( fp, disabled ? " %d" : "%d", zIndexElemNC(g->id,j) );
       disabled = true;
     }
   if( disabled ) fprintf( fp, "\n" );
-  if( ( flags & NZ_SAVE_STATE ) && g->x ){
-    fprintf( fp, "x: " );
-    zTensorFPrint( fp, g->x );
-  }
-  if( ( flags & NZ_SAVE_LEARNING ) && g->rls ){
-    fprintf( fp, "P: " );
-    zTensorFPrint( fp, g->rls->P );
-  }
-  fprintf( fp, "\n" );
+  return disabled;
 }
 
-/* print a network in ZTK format. */
-void nzNetFPrintZTK(FILE *fp, const nzNet *net, int flags)
-{
-  char buf[BUFSIZ];
-  nzNerve *nerve;
-  nzSynapse *syn;
-  int i, j, nsp;
+static const ZTKPrp __ztk_prp_neuz_ganglion_learning_dep[] = {
+  { ZTK_KEY_NEUZ_GANGLION_LOSSWEIGHT, 1, _nzGanglionLossWeightFromZTK, _nzGanglionLossWeightFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_NEXTID,     1, _nzGanglionNextIDFromZTK,     _nzGanglionNextIDFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_DISABLED,   1, _nzGanglionDisabledFromZTK,   _nzGanglionDisabledFPrintZTK },
+};
 
-  fprintf( fp, "[%s]\n", NZ_ZTK_NET );
-  if( zNamePtr(net) ) fprintf( fp, "name: %s\n", zNamePtr(net) );
-  fprintf( fp, "dt: %.17g\n", net->dt );
-  fprintf( fp, "bptt: %d %d\n", net->trainer.bptt_k, net->trainer.bptt_h );
-  fprintf( fp, "optimizer: %s\n", nzTrainerTypeStr( net->trainer.type ) );
-  fprintf( fp, "rate: %.17g\n", net->trainer.rate );
-  fprintf( fp, "momentum: %.17g\n", net->trainer.momentum );
-  fprintf( fp, "beta: %.17g %.17g\n", net->trainer.beta1, net->trainer.beta2 );
-  fprintf( fp, "eps: %.17g\n", net->trainer.eps );
-  fprintf( fp, "decay: %.17g\n", net->trainer.decay );
-  fprintf( fp, "clip: %.17g\n", net->trainer.clip );
-  fprintf( fp, "schedule: %s %.17g %.17g\n", nzTrainerSchedStr( net->trainer.sched ), net->trainer.sched_prm[0], net->trainer.sched_prm[1] );
-  fprintf( fp, "dropout_period: %d\n", net->trainer.dropout_period );
-  if( flags & NZ_SAVE_LEARNING ) fprintf( fp, "step: %d\n", net->trainer.step );
-  fprintf( fp, "\n" );
-  for( i=0; i<net->ganglion_num; i++ )
-    if( net->ganglion[i]->type != NZ_GANGLION_CONST ) _nzGanglionFPrintZTK( fp, net->ganglion[i], flags );
-  for( i=0; i<net->synapse_num; i++ ){
-    syn = net->synapse[i];
-    fprintf( fp, "[%s]\n", NZ_ZTK_SYNAPSE );
-    fprintf( fp, "name: %s\n", _nzSynapseFileName( net, syn, buf, BUFSIZ ) );
-    if( syn->rate_scale != 1 ) fprintf( fp, "rate: %.17g\n", syn->rate_scale );
-    fprintf( fp, "value: " );
-    zTensorFPrint( fp, syn->w );
-    if( flags & NZ_SAVE_LEARNING ){
-      if( syn->m ){ fprintf( fp, "m: " ); zTensorFPrint( fp, syn->m ); }
-      if( syn->v ){ fprintf( fp, "v: " ); zTensorFPrint( fp, syn->v ); }
-    }
-    fprintf( fp, "\n" );
+/* the internal states and the inverse correlation matrix. */
+static void *_nzGanglionXFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  nzGanglion *g;
+
+  g = _nzZTKGanglion(obj);
+  if( !g->x || !zTensorCopyFromZTK( g->x, ztk ) ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_X, zName(g) );
+    return NULL;
   }
-  for( i=0; i<net->nerve_num; i++ ){
-    nerve = net->nerve[i];
-    fprintf( fp, "[%s]\n", NZ_ZTK_NERVE );
-    if( zNamePtr(nerve) ) fprintf( fp, "name: %s\n", zNamePtr(nerve) );
-    fprintf( fp, "from: %s\n", zName(nerve->src) );
-    fprintf( fp, "to: %s\n", zName(nerve->dst) );
-    fprintf( fp, "delay: %d\n", nerve->delay );
-    fprintf( fp, "synapse: %s\n", _nzSynapseFileName( net, nerve->syn, buf, BUFSIZ ) );
-    if( nerve->transpose ) fprintf( fp, "transpose: true\n" );
-    if( nerve->type == NZ_NERVE_CONV ){
-      nsp = nerve->src->z->rank - 1;
-      fprintf( fp, "kernel:" );
-      for( j=0; j<nsp; j++ ) fprintf( fp, " %d", nerve->ksize[j] );
-      fprintf( fp, "\nstride:" );
-      for( j=0; j<nsp; j++ ) fprintf( fp, " %d", nerve->stride[j] );
-      fprintf( fp, "\npad:" );
-      for( j=0; j<nsp; j++ ) fprintf( fp, " %d", nerve->pad[j] );
-      fprintf( fp, "\n" );
-    }
-    fprintf( fp, "\n" );
+  return obj;
+}
+static void *_nzGanglionPFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  nzGanglion *g;
+
+  g = _nzZTKGanglion(obj);
+  if( !g->rls || !zTensorCopyFromZTK( g->rls->P, ztk ) ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_P, zName(g) );
+    return NULL;
   }
+  return obj;
 }
 
-/* write a network to a ZTK file. */
-bool nzNetWriteZTK(const nzNet *net, const char *filename, int flags)
-{
-  FILE *fp;
+static bool _nzGanglionXFPrintZTK(FILE *fp, int i, const void *obj){
+  if( !( _nzZTKDataPtr(obj)->flags & NZ_SAVE_STATE ) || !_nzZTKGanglion(obj)->x ) return false;
+  zTensorFPrint( fp, _nzZTKGanglion(obj)->x );
+  return true;
+}
+static bool _nzGanglionPFPrintZTK(FILE *fp, int i, const void *obj){
+  if( !( _nzZTKDataPtr(obj)->flags & NZ_SAVE_LEARNING ) || !_nzZTKGanglion(obj)->rls ) return false;
+  zTensorFPrint( fp, _nzZTKGanglion(obj)->rls->P );
+  return true;
+}
 
-  if( !( fp = fopen( filename, "w" ) ) ){
-    ZOPENERROR( filename );
-    return false;
+static const ZTKPrp __ztk_prp_neuz_ganglion_state[] = {
+  { ZTK_KEY_NEUZ_GANGLION_X, 1, _nzGanglionXFromZTK, _nzGanglionXFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_P, 1, _nzGanglionPFromZTK, _nzGanglionPFPrintZTK },
+};
+
+/* find a ganglion by the name of the current tag. */
+static void *_nzGanglionFindZTK(void *obj, ZTK *ztk){
+  _nzZTKData *data = (_nzZTKData *)obj;
+
+  _nzZTKDataReset( data );
+  if( !__nzZTKEvalKey( data, ztk, __ztk_prp_neuz_ganglion_name ) ) return NULL;
+  if( !( data->g = nzNetFindGanglion( data->net, data->name ) ) ){
+    ZRUNERROR( NZ_ERR_GANGLION_NOT_FOUND, data->name );
+    return NULL;
   }
-  nzNetFPrintZTK( fp, net, flags );
-  fclose( fp );
+  return obj;
+}
+
+/* create a ganglion or check its consistency, and set the output function, the dynamics and the loss. */
+static void *_nzGanglionTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKData *data = (_nzZTKData *)obj;
+  nzGanglion *g;
+  int j;
+
+  _nzZTKDataReset( data );
+  if( !__nzZTKEvalKey( data, ztk, __ztk_prp_neuz_ganglion_head ) ) return NULL;
+  if( !data->named ){
+    ZRUNERROR( NZ_ERR_NO_NAME );
+    return NULL;
+  }
+  if( data->sized ){
+    if( ( g = nzNetFindGanglion( data->net, data->name ) ) ){ /* override */
+      if( g->z->rank != data->nsp + 1 || nzGanglionNeuronNum(g) != data->n || g->type != data->type ) goto INCONSISTENT;
+      for( j=0; j<data->nsp; j++ )
+        if( g->z->shape[j+1] != data->spatial[j] ) goto INCONSISTENT;
+    } else
+    if( !( g = _nzNetAddGanglion( data->net, data->name, data->type, data->n, data->nsp, data->spatial, NULL ) ) ) return NULL;
+  } else
+  if( !( g = nzNetFindGanglion( data->net, data->name ) ) ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_SIZE, data->name );
+    return NULL;
+  }
+  data->g = g;
+  return __nzZTKEvalKey( data, ztk, __ztk_prp_neuz_ganglion_func );
+ INCONSISTENT:
+  ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, data->name );
+  return NULL;
+}
+static void *_nzGanglionLearningTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return _nzGanglionFindZTK( obj, ztk ) &&
+         __nzZTKEvalKey( obj, ztk, __ztk_prp_neuz_ganglion_learning ) &&
+         __nzZTKEvalKey( obj, ztk, __ztk_prp_neuz_ganglion_learning_dep ) ? obj : NULL;
+}
+static void *_nzGanglionStateTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return _nzGanglionFindZTK( obj, ztk ) &&
+         __nzZTKEvalKey( obj, ztk, __ztk_prp_neuz_ganglion_state ) ? obj : NULL;
+}
+
+/* the i-th ganglion to be printed (the bias is not printed). */
+static nzGanglion *_nzNetPrintedGanglion(const nzNet *net, int i)
+{
+  int j;
+
+  for( j=0; j<net->ganglion_num; j++ )
+    if( net->ganglion[j]->type != NZ_GANGLION_CONST && i-- == 0 ) return net->ganglion[j];
+  return NULL;
+}
+
+static bool _nzGanglionTagFPrintZTK(FILE *fp, int i, const void *obj){
+  _nzZTKGanglion(obj) = _nzNetPrintedGanglion( _nzZTKNet(obj), i );
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_ganglion_head );
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_ganglion_func );
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_ganglion_learning );
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_ganglion_learning_dep );
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_ganglion_state );
+  fprintf( fp, "\n" );
   return true;
 }
 
 /* ********************************************************** */
-/* input
+/* [neuz::synapse]
  * ********************************************************** */
 
-/* find a key in the current tag; the values of the key become current. */
-static bool _nzZTKFindKey(ZTK *ztk, const char *key)
-{
-  if( !ZTKKeyRewind( ztk ) ) return false;
-  do{
-    if( ZTKKeyCmp( ztk, key ) ) return true;
-  } while( ZTKKeyNext( ztk ) );
-  return false;
+static bool _nzSynapseNameFPrintZTK(FILE *fp, int i, const void *obj){
+  char buf[BUFSIZ];
+
+  fprintf( fp, "%s\n", _nzSynapseFileName( _nzZTKNet(obj), _nzZTKSynapse(obj), buf, BUFSIZ ) );
+  return true;
 }
 
-/* the number of values of the current key. */
-#define _nzZTKValNum(ztk) ZTKKeyFieldSize(ztk)
+static const ZTKPrp __ztk_prp_neuz_synapse_name[] = {
+  { ZTK_KEY_NEUZ_SYNAPSE_NAME, 1, _nzZTKNameFromZTK, _nzSynapseNameFPrintZTK },
+};
 
-/* read up to n real values of the current key. */
-static int _nzZTKDoubles(ZTK *ztk, double *val, int n)
-{
-  int i;
+/* the value, which creates a synapse or overrides it. */
+static void *_nzSynapseValueFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKData *data = (_nzZTKData *)obj;
+  nzSynapse *syn;
+  zTensor w;
 
-  for( i=0; i<n && ZTKValPtr(ztk); i++ ) val[i] = ZTKDouble( ztk );
-  return i;
+  if( ( syn = _nzNetFindSynapseFile( data->net, data->name ) ) ){ /* override */
+    if( !zTensorCopyFromZTK( syn->w, ztk ) ){
+      ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, data->name );
+      return NULL;
+    }
+    return obj;
+  }
+  if( !( w = zTensorFromZTK( ztk ) ) ) return NULL;
+  if( !( syn = _nzSynapseAlloc( data->name, w->rank, w->shape, NULL ) ) ){
+    zTensorFree( w );
+    return NULL;
+  }
+  zTensorCopy( w, syn->w );
+  zTensorFree( w );
+  if( !_nzNetAddSynapse( data->net, syn ) ){
+    _nzSynapseFree( syn );
+    return NULL;
+  }
+  return obj;
 }
+static bool _nzSynapseValueFPrintZTK(FILE *fp, int i, const void *obj){
+  zTensorFPrint( fp, _nzZTKSynapse(obj)->w );
+  return true;
+}
+
+static const ZTKPrp __ztk_prp_neuz_synapse_value[] = {
+  { ZTK_KEY_NEUZ_SYNAPSE_VALUE, 1, _nzSynapseValueFromZTK, _nzSynapseValueFPrintZTK },
+};
+
+/* the rate scale, which is read after nerves create synapses without values. */
+static void *_nzSynapseRateFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKSynapse(obj)->rate_scale = ZTKDouble( ztk );
+  return obj;
+}
+static bool _nzSynapseRateFPrintZTK(FILE *fp, int i, const void *obj){
+  if( _nzZTKSynapse(obj)->rate_scale == 1 ) return false;
+  fprintf( fp, "%.17g\n", _nzZTKSynapse(obj)->rate_scale );
+  return true;
+}
+
+static const ZTKPrp __ztk_prp_neuz_synapse_rate[] = {
+  { ZTK_KEY_NEUZ_SYNAPSE_RATE, 1, _nzSynapseRateFromZTK, _nzSynapseRateFPrintZTK },
+};
+
+/* the states of the optimizer. */
+static void *_nzSynapseMFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return !_nzZTKSynapse(obj)->m || zTensorCopyFromZTK( _nzZTKSynapse(obj)->m, ztk ) ? obj : NULL;
+}
+static void *_nzSynapseVFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return !_nzZTKSynapse(obj)->v || zTensorCopyFromZTK( _nzZTKSynapse(obj)->v, ztk ) ? obj : NULL;
+}
+static bool _nzSynapseMFPrintZTK(FILE *fp, int i, const void *obj){
+  if( !( _nzZTKDataPtr(obj)->flags & NZ_SAVE_LEARNING ) || !_nzZTKSynapse(obj)->m ) return false;
+  zTensorFPrint( fp, _nzZTKSynapse(obj)->m );
+  return true;
+}
+static bool _nzSynapseVFPrintZTK(FILE *fp, int i, const void *obj){
+  if( !( _nzZTKDataPtr(obj)->flags & NZ_SAVE_LEARNING ) || !_nzZTKSynapse(obj)->v ) return false;
+  zTensorFPrint( fp, _nzZTKSynapse(obj)->v );
+  return true;
+}
+
+static const ZTKPrp __ztk_prp_neuz_synapse_state[] = {
+  { ZTK_KEY_NEUZ_SYNAPSE_M, 1, _nzSynapseMFromZTK, _nzSynapseMFPrintZTK },
+  { ZTK_KEY_NEUZ_SYNAPSE_V, 1, _nzSynapseVFromZTK, _nzSynapseVFPrintZTK },
+};
+
+/* read the name of the current tag, and find the synapse if required. */
+static void *_nzSynapseNameZTK(void *obj, ZTK *ztk, bool find){
+  _nzZTKData *data = (_nzZTKData *)obj;
+
+  _nzZTKDataReset( data );
+  if( !__nzZTKEvalKey( data, ztk, __ztk_prp_neuz_synapse_name ) ) return NULL;
+  if( !data->named ){
+    ZRUNERROR( NZ_ERR_NO_NAME );
+    return NULL;
+  }
+  if( find && !( data->syn = _nzNetFindSynapseFile( data->net, data->name ) ) ){
+    ZRUNERROR( NZ_ERR_SYNAPSE_NOT_FOUND, data->name );
+    return NULL;
+  }
+  return obj;
+}
+
+static void *_nzSynapseTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return _nzSynapseNameZTK( obj, ztk, false ) &&
+         __nzZTKEvalKey( obj, ztk, __ztk_prp_neuz_synapse_value ) ? obj : NULL;
+}
+static void *_nzSynapseRateTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return _nzSynapseNameZTK( obj, ztk, true ) &&
+         __nzZTKEvalKey( obj, ztk, __ztk_prp_neuz_synapse_rate ) ? obj : NULL;
+}
+static void *_nzSynapseStateTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return _nzSynapseNameZTK( obj, ztk, true ) &&
+         __nzZTKEvalKey( obj, ztk, __ztk_prp_neuz_synapse_state ) ? obj : NULL;
+}
+
+static bool _nzSynapseTagFPrintZTK(FILE *fp, int i, const void *obj){
+  _nzZTKSynapse(obj) = _nzZTKNet(obj)->synapse[i];
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_synapse_name );
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_synapse_rate );
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_synapse_value );
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_synapse_state );
+  fprintf( fp, "\n" );
+  return true;
+}
+
+/* ********************************************************** */
+/* [neuz::nerve]
+ * ********************************************************** */
+
+static void *_nzNerveFromFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  if( !( _nzZTKDataPtr(obj)->src = nzNetFindGanglion( _nzZTKNet(obj), ZTKVal(ztk) ) ) ){
+    ZRUNERROR( NZ_ERR_GANGLION_NOT_FOUND, ZTKVal(ztk) );
+    return NULL;
+  }
+  return obj;
+}
+static void *_nzNerveToFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  if( !( _nzZTKDataPtr(obj)->dst = nzNetFindGanglion( _nzZTKNet(obj), ZTKVal(ztk) ) ) ){
+    ZRUNERROR( NZ_ERR_GANGLION_NOT_FOUND, ZTKVal(ztk) );
+    return NULL;
+  }
+  return obj;
+}
+static void *_nzNerveDelayFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKDataPtr(obj)->delay = ZTKInt( ztk );
+  return obj;
+}
+static void *_nzNerveSynapseFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  zStrCopy( _nzZTKDataPtr(obj)->synname, ZTKVal(ztk), BUFSIZ );
+  return obj;
+}
+static void *_nzNerveTransposeFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKDataPtr(obj)->transpose = ZTKValCmp( ztk, "true" );
+  return obj;
+}
+static void *_nzNerveKernelFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return ( _nzZTKDataPtr(obj)->ksize = _nzZTKInts( ztk, &_nzZTKDataPtr(obj)->nksize ) ) ? obj : NULL;
+}
+static void *_nzNerveStrideFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return ( _nzZTKDataPtr(obj)->stride = _nzZTKInts( ztk, &_nzZTKDataPtr(obj)->nstride ) ) ? obj : NULL;
+}
+static void *_nzNervePadFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return ( _nzZTKDataPtr(obj)->pad = _nzZTKInts( ztk, &_nzZTKDataPtr(obj)->npad ) ) ? obj : NULL;
+}
+
+static bool _nzNerveNameFPrintZTK(FILE *fp, int i, const void *obj){
+  if( !zNamePtr(_nzZTKNerve(obj)) ) return false;
+  fprintf( fp, "%s\n", zNamePtr(_nzZTKNerve(obj)) );
+  return true;
+}
+static bool _nzNerveFromFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%s\n", zName(_nzZTKNerve(obj)->src) );
+  return true;
+}
+static bool _nzNerveToFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%s\n", zName(_nzZTKNerve(obj)->dst) );
+  return true;
+}
+static bool _nzNerveDelayFPrintZTK(FILE *fp, int i, const void *obj){
+  fprintf( fp, "%d\n", _nzZTKNerve(obj)->delay );
+  return true;
+}
+static bool _nzNerveSynapseFPrintZTK(FILE *fp, int i, const void *obj){
+  char buf[BUFSIZ];
+
+  fprintf( fp, "%s\n", _nzSynapseFileName( _nzZTKNet(obj), _nzZTKNerve(obj)->syn, buf, BUFSIZ ) );
+  return true;
+}
+static bool _nzNerveTransposeFPrintZTK(FILE *fp, int i, const void *obj){
+  if( !_nzZTKNerve(obj)->transpose ) return false;
+  fprintf( fp, "true\n" );
+  return true;
+}
+/* parameters of a convolution nerve. */
+#define _NZ_ZTK_NERVE_CONV(Name,member) \
+static bool _nzNerve##Name##FPrintZTK(FILE *fp, int i, const void *obj){ \
+  const nzNerve *nerve = _nzZTKNerve(obj); \
+  if( nerve->type != NZ_NERVE_CONV ) return false; \
+  _nzZTKFPrintInts( fp, nerve->member, nerve->src->z->rank - 1 ); \
+  return true; \
+}
+_NZ_ZTK_NERVE_CONV( Kernel, ksize )
+_NZ_ZTK_NERVE_CONV( Stride, stride )
+_NZ_ZTK_NERVE_CONV( Pad, pad )
+
+static const ZTKPrp __ztk_prp_neuz_nerve[] = {
+  { ZTK_KEY_NEUZ_NERVE_NAME,      1, _nzZTKNameFromZTK,        _nzNerveNameFPrintZTK },
+  { ZTK_KEY_NEUZ_NERVE_FROM,      1, _nzNerveFromFromZTK,      _nzNerveFromFPrintZTK },
+  { ZTK_KEY_NEUZ_NERVE_TO,        1, _nzNerveToFromZTK,        _nzNerveToFPrintZTK },
+  { ZTK_KEY_NEUZ_NERVE_DELAY,     1, _nzNerveDelayFromZTK,     _nzNerveDelayFPrintZTK },
+  { ZTK_KEY_NEUZ_NERVE_SYNAPSE,   1, _nzNerveSynapseFromZTK,   _nzNerveSynapseFPrintZTK },
+  { ZTK_KEY_NEUZ_NERVE_TRANSPOSE, 1, _nzNerveTransposeFromZTK, _nzNerveTransposeFPrintZTK },
+  { ZTK_KEY_NEUZ_NERVE_KERNEL,    1, _nzNerveKernelFromZTK,    _nzNerveKernelFPrintZTK },
+  { ZTK_KEY_NEUZ_NERVE_STRIDE,    1, _nzNerveStrideFromZTK,    _nzNerveStrideFPrintZTK },
+  { ZTK_KEY_NEUZ_NERVE_PAD,       1, _nzNervePadFromZTK,       _nzNervePadFPrintZTK },
+};
 
 /* find a nerve by name, or by the source, the destination and the delay. */
 static nzNerve *_nzNetFindNerveZTK(const nzNet *net, const char *name, const nzGanglion *src, const nzGanglion *dst, int delay)
@@ -274,252 +966,107 @@ static nzNerve *_nzNetFindNerveZTK(const nzNet *net, const char *name, const nzG
   return NULL;
 }
 
-/* apply keys of [neuz::net]. */
-static bool _nzNetFromZTKNet(nzNet *net, ZTK *ztk)
+/* fill the stride and the padding of a convolution nerve with the default values. */
+static bool _nzNerveConvPrmZTK(_nzZTKData *data, int nsp)
 {
-  int type;
+  int j;
 
-  if( _nzZTKFindKey( ztk, "name" ) ){
-    zNameFree( net );
-    if( !zNameSet( net, ZTKVal(ztk) ) ) return false;
-  }
-  if( _nzZTKFindKey( ztk, "dt" ) ) net->dt = ZTKDouble( ztk );
-  if( _nzZTKFindKey( ztk, "bptt" ) ){
-    net->trainer.bptt_k = ZTKInt( ztk );
-    net->trainer.bptt_h = ZTKInt( ztk );
-    if( net->trainer.bptt_k < 1 || net->trainer.bptt_h < 1 ){
-      ZRUNERROR( NZ_ERR_ZTK_KEY, "bptt", NZ_ZTK_NET );
-      return false;
-    }
-  }
-  if( _nzZTKFindKey( ztk, "optimizer" ) ){
-    if( ( type = nzTrainerTypeQuery( ZTKVal(ztk) ) ) < 0 ){
-      ZRUNERROR( NZ_ERR_UNKNOWN_OPT, ZTKVal(ztk) );
-      return false;
-    }
-    net->trainer.type = type;
-  }
-  if( _nzZTKFindKey( ztk, "rate" ) ) net->trainer.rate = ZTKDouble( ztk );
-  if( _nzZTKFindKey( ztk, "momentum" ) ) net->trainer.momentum = ZTKDouble( ztk );
-  if( _nzZTKFindKey( ztk, "beta" ) ){
-    net->trainer.beta1 = ZTKDouble( ztk );
-    if( ZTKValPtr(ztk) ) net->trainer.beta2 = ZTKDouble( ztk );
-  }
-  if( _nzZTKFindKey( ztk, "eps" ) ) net->trainer.eps = ZTKDouble( ztk );
-  if( _nzZTKFindKey( ztk, "decay" ) ) net->trainer.decay = ZTKDouble( ztk );
-  if( _nzZTKFindKey( ztk, "clip" ) ) net->trainer.clip = ZTKDouble( ztk );
-  if( _nzZTKFindKey( ztk, "schedule" ) ){
-    if( ( type = nzTrainerSchedQuery( ZTKVal(ztk) ) ) < 0 ){
-      ZRUNERROR( NZ_ERR_UNKNOWN_SCHED, ZTKVal(ztk) );
-      return false;
-    }
-    net->trainer.sched = type;
-    ZTKValNext( ztk );
-    _nzZTKDoubles( ztk, net->trainer.sched_prm, 2 );
-  }
-  if( _nzZTKFindKey( ztk, "dropout_period" ) ){
-    if( ( net->trainer.dropout_period = ZTKInt( ztk ) ) < 1 ){
-      ZRUNERROR( NZ_ERR_ZTK_KEY, "dropout_period", NZ_ZTK_NET );
-      return false;
-    }
-  }
-  if( _nzZTKFindKey( ztk, "step" ) ) net->trainer.step = ZTKInt( ztk );
-  return true;
-}
-
-/* create a ganglion or check its consistency, and set the output function, the dynamics and the loss. */
-static bool _nzNetFromZTKGanglion(nzNet *net, ZTK *ztk)
-{
-  nzGanglion *g;
-  char name[BUFSIZ];
-  int type = NZ_GANGLION_NORMAL, n, i, nsp = 0, *spatial = NULL;
-  double prm[NZ_DYN_PRM_MAX];
-  const nzFuncCom *func;
-  const nzDynCom *dyn;
-  const nzLossCom *loss;
-  bool ret = false;
-
-  if( !_nzZTKFindKey( ztk, "name" ) ){
-    ZRUNERROR( NZ_ERR_NO_NAME );
+  if( nsp == 0 ){
+    ZRUNERROR( NZ_ERR_CONV_SPATIAL, zName(data->src) );
     return false;
   }
-  zStrCopy( name, ZTKVal(ztk), BUFSIZ );
-  if( _nzZTKFindKey( ztk, "type" ) ){
-    if( ZTKValCmp( ztk, "input" ) ) type = NZ_GANGLION_INPUT; else
-    if( !ZTKValCmp( ztk, "normal" ) ){
-      ZRUNERROR( NZ_ERR_ZTK_KEY, "type", name );
-      return false;
-    }
-  }
-  if( _nzZTKFindKey( ztk, "size" ) ){
-    n = ZTKInt( ztk );
-    if( ( nsp = _nzZTKValNum( ztk ) - 1 ) > 0 ){
-      if( !( spatial = zAlloc( int, nsp ) ) ){
-        ZALLOCERROR();
-        return false;
-      }
-      for( i=0; i<nsp; i++ ) spatial[i] = ZTKInt( ztk );
-    }
-    if( ( g = nzNetFindGanglion( net, name ) ) ){ /* override */
-      if( g->z->rank != nsp + 1 || nzGanglionNeuronNum(g) != n || g->type != type ) goto INCONSISTENT;
-      for( i=0; i<nsp; i++ )
-        if( g->z->shape[i+1] != spatial[i] ) goto INCONSISTENT;
-    } else
-    if( !( g = _nzNetAddGanglion( net, name, type, n, nsp, spatial, NULL ) ) ) goto TERMINATE;
-  } else
-  if( !( g = nzNetFindGanglion( net, name ) ) ){
-    ZRUNERROR( NZ_ERR_ZTK_KEY, "size", name );
-    goto TERMINATE;
-  }
-  if( _nzZTKFindKey( ztk, "func" ) ){
-    if( !( func = nzFuncQuery( ZTKVal(ztk) ) ) ) goto TERMINATE;
-    ZTKValNext( ztk );
-    memcpy( prm, func->prm_default, sizeof(double)*NZ_FUNC_PRM_NUM );
-    _nzZTKDoubles( ztk, prm, func->prm_num );
-    if( !_nzGanglionSetFunc( g, func->typestr, prm ) ) goto TERMINATE;
-  }
-  if( _nzZTKFindKey( ztk, "dyn" ) ){
-    if( ZTKValCmp( ztk, "none" ) ){
-      nzDynSet( &g->dyn, NULL, NULL );
-    } else{
-      if( !( dyn = nzDynQuery( ZTKVal(ztk) ) ) ) goto TERMINATE;
-      ZTKValNext( ztk );
-      memcpy( prm, dyn->prm_default, sizeof(double)*NZ_DYN_PRM_MAX );
-      _nzZTKDoubles( ztk, prm, dyn->prm_num );
-      if( !_nzGanglionSetDyn( g, dyn->typestr, prm ) ) goto TERMINATE;
-    }
-  }
-  if( _nzZTKFindKey( ztk, "loss" ) ){
-    if( ZTKValCmp( ztk, "none" ) ){
-      _nzGanglionSetLoss( g, NULL, NULL );
-    } else{
-      if( !( loss = nzLossQuery( ZTKVal(ztk) ) ) ) goto TERMINATE;
-      ZTKValNext( ztk );
-      memcpy( prm, loss->prm_default, sizeof(double)*NZ_LOSS_PRM_NUM );
-      _nzZTKDoubles( ztk, prm, loss->prm_num );
-      if( !_nzGanglionSetLoss( g, loss->typestr, prm ) ) goto TERMINATE;
-    }
-  }
-  if( _nzZTKFindKey( ztk, "lossweight" ) ){
-    if( !nzGanglionHasLoss( g ) ||
-        ( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->shape, g->z->capacity ) ) ) ||
-        !zTensorCopyFromZTK( g->loss_weight, ztk ) ){
-      ZRUNERROR( NZ_ERR_ZTK_KEY, "lossweight", zName(g) );
-      goto TERMINATE;
-    }
-  }
-  if( _nzZTKFindKey( ztk, "dropout" ) ){
-    g->dropout = ZTKDouble( ztk );
-    g->dropout_unit = NZ_DROPOUT_ELEM;
-    if( ZTKValPtr(ztk) && ( g->dropout_unit = _nzDropoutUnitQuery( ZTKVal(ztk) ) ) < 0 ) goto TERMINATE;
-    if( !( g->dropout >= 0 && g->dropout < 1 ) || ( g->dropout > 0 && g->type != NZ_GANGLION_NORMAL ) ){
-      ZRUNERROR( NZ_ERR_ZTK_KEY, "dropout", zName(g) );
-      goto TERMINATE;
-    }
-  }
-  ret = true;
-  goto TERMINATE;
- INCONSISTENT:
-  ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, name );
- TERMINATE:
-  zFree( spatial );
-  return ret;
-}
-
-/* create a synapse from its value or override the value. */
-static bool _nzNetFromZTKSynapseValue(nzNet *net, ZTK *ztk)
-{
-  nzSynapse *syn;
-  zTensor w;
-  char name[BUFSIZ];
-
-  if( !_nzZTKFindKey( ztk, "name" ) ){
-    ZRUNERROR( NZ_ERR_NO_NAME );
+  if( data->nksize != nsp ||
+      ( data->stride && data->nstride != nsp ) || ( data->pad && data->npad != nsp ) ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_NERVE_KERNEL, zName(data->dst) );
     return false;
   }
-  zStrCopy( name, ZTKVal(ztk), BUFSIZ );
-  if( !_nzZTKFindKey( ztk, "value" ) ) return true;
-  if( ( syn = _nzNetFindSynapseFile( net, name ) ) ){ /* override */
-    if( !zTensorCopyFromZTK( syn->w, ztk ) ){
-      ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, name );
+  if( !data->stride ){
+    if( !( data->stride = zAlloc( int, nsp ) ) ){
+      ZALLOCERROR();
       return false;
     }
-    return true;
+    for( j=0; j<nsp; j++ ) data->stride[j] = 1;
   }
-  if( !( w = zTensorFromZTK( ztk ) ) ) return false;
-  if( !( syn = _nzSynapseAlloc( name, w->rank, w->shape, NULL ) ) ){
-    zTensorFree( w );
-    return false;
-  }
-  zTensorCopy( w, syn->w );
-  zTensorFree( w );
-  if( !_nzNetAddSynapse( net, syn ) ){
-    _nzSynapseFree( syn );
+  if( !data->pad && !( data->pad = zAlloc( int, nsp ) ) ){ /* zero-cleared */
+    ZALLOCERROR();
     return false;
   }
   return true;
 }
 
 /* create a nerve or check its consistency. */
-static bool _nzNetFromZTKNerve(nzNet *net, ZTK *ztk)
-{
-  char name[BUFSIZ], synname[BUFSIZ];
-  nzGanglion *src, *dst;
+static void *_nzNerveTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKData *data = (_nzZTKData *)obj;
   nzSynapse *syn = NULL;
   nzNerve *nerve;
-  int delay = 0, nsp, i, *ksize = NULL, *stride = NULL, *pad = NULL;
-  bool named, transpose = false, ret = false;
+  const char *name;
 
-  if( ( named = _nzZTKFindKey( ztk, "name" ) ) ) zStrCopy( name, ZTKVal(ztk), BUFSIZ );
-  if( !_nzZTKFindKey( ztk, "from" ) || !( src = nzNetFindGanglion( net, ZTKVal(ztk) ) ) ){
-    ZRUNERROR( NZ_ERR_GANGLION_NOT_FOUND, ZTKVal(ztk) );
-    return false;
+  _nzZTKDataReset( data );
+  if( !__nzZTKEvalKey( data, ztk, __ztk_prp_neuz_nerve ) ) return NULL;
+  name = data->named ? data->name : NULL;
+  if( !data->src || !data->dst ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, data->src ? ZTK_KEY_NEUZ_NERVE_TO : ZTK_KEY_NEUZ_NERVE_FROM, ZTK_TAG_NEUZ_NERVE );
+    return NULL;
   }
-  if( !_nzZTKFindKey( ztk, "to" ) || !( dst = nzNetFindGanglion( net, ZTKVal(ztk) ) ) ){
-    ZRUNERROR( NZ_ERR_GANGLION_NOT_FOUND, ZTKVal(ztk) );
-    return false;
-  }
-  if( _nzZTKFindKey( ztk, "delay" ) ) delay = ZTKInt( ztk );
-  if( _nzZTKFindKey( ztk, "transpose" ) ) transpose = ZTKValCmp( ztk, "true" );
-  synname[0] = '\0';
-  if( _nzZTKFindKey( ztk, "synapse" ) ){
-    zStrCopy( synname, ZTKVal(ztk), BUFSIZ );
-    syn = _nzNetFindSynapseFile( net, synname );
-  }
-  if( ( nerve = _nzNetFindNerveZTK( net, named ? name : NULL, src, dst, delay ) ) ){ /* override */
-    if( nerve->src != src || nerve->dst != dst || nerve->delay != delay || ( synname[0] && nerve->syn != syn ) ){
-      ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, named ? name : zName(dst) );
-      return false;
+  if( data->synname[0] ) syn = _nzNetFindSynapseFile( data->net, data->synname );
+  if( ( nerve = _nzNetFindNerveZTK( data->net, name, data->src, data->dst, data->delay ) ) ){ /* override */
+    if( nerve->src != data->src || nerve->dst != data->dst || nerve->delay != data->delay ||
+        ( data->synname[0] && nerve->syn != syn ) ){
+      ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, name ? name : zName(data->dst) );
+      return NULL;
     }
-    return true;
+    return obj;
   }
-  nsp = src->z->rank - 1;
-  if( _nzZTKFindKey( ztk, "kernel" ) ){
-    if( nsp == 0 ){
-      ZRUNERROR( NZ_ERR_CONV_SPATIAL, zName(src) );
-      return false;
-    }
-    if( !( ksize = zAlloc( int, 3*nsp ) ) ){
-      ZALLOCERROR();
-      return false;
-    }
-    stride = ksize + nsp;
-    pad = stride + nsp;
-    for( i=0; i<nsp; i++ ){
-      ksize[i] = ZTKInt( ztk );
-      stride[i] = 1;
-      pad[i] = 0;
-    }
-    if( _nzZTKFindKey( ztk, "stride" ) )
-      for( i=0; i<nsp; i++ ) stride[i] = ZTKInt( ztk );
-    if( _nzZTKFindKey( ztk, "pad" ) )
-      for( i=0; i<nsp; i++ ) pad[i] = ZTKInt( ztk );
-  }
-  ret = _nzNetConnectGanglia( net, ksize ? NZ_NERVE_CONV : NZ_NERVE_DENSE, src, dst, delay, ksize, stride, pad,
-    syn, transpose, named ? name : NULL, !syn && synname[0] ? synname : NULL ) != NULL;
-  zFree( ksize );
-  return ret;
+  if( data->ksize && !_nzNerveConvPrmZTK( data, data->src->z->rank - 1 ) ) return NULL;
+  return _nzNetConnectGanglia( data->net, data->ksize ? NZ_NERVE_CONV : NZ_NERVE_DENSE,
+    data->src, data->dst, data->delay, data->ksize, data->stride, data->pad,
+    syn, data->transpose, name, !syn && data->synname[0] ? data->synname : NULL ) ? obj : NULL;
 }
+
+static bool _nzNerveTagFPrintZTK(FILE *fp, int i, const void *obj){
+  _nzZTKNerve(obj) = _nzZTKNet(obj)->nerve[i];
+  _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_nerve );
+  fprintf( fp, "\n" );
+  return true;
+}
+
+/* ********************************************************** */
+/* network
+ * ********************************************************** */
+
+/* a binary file is read first. */
+static const ZTKPrp __ztk_prp_tag_neuz_zbd[] = {
+  { ZTK_TAG_NEUZ_NET, 1, _nzNetZBDTagFromZTK, NULL },
+};
+
+/* the structure; synapses with values are created before nerves, and the rate scales are set after
+ * nerves create the other synapses. */
+static const ZTKPrp __ztk_prp_tag_neuz_structure[] = {
+  { ZTK_TAG_NEUZ_NET,      1, _nzNetTagFromZTK,         NULL },
+  { ZTK_TAG_NEUZ_GANGLION, -1, _nzGanglionTagFromZTK,   NULL },
+  { ZTK_TAG_NEUZ_SYNAPSE,  -1, _nzSynapseTagFromZTK,     NULL },
+  { ZTK_TAG_NEUZ_NERVE,    -1, _nzNerveTagFromZTK,       NULL },
+  { ZTK_TAG_NEUZ_SYNAPSE,  -1, _nzSynapseRateTagFromZTK, NULL },
+};
+
+/* the capacities, IDs and RLS learners of ganglia, which are set after the network is prepared. */
+static const ZTKPrp __ztk_prp_tag_neuz_learning[] = {
+  { ZTK_TAG_NEUZ_GANGLION, -1, _nzGanglionLearningTagFromZTK, NULL },
+};
+
+/* the internal states, which are set after the network is prepared again. */
+static const ZTKPrp __ztk_prp_tag_neuz_state[] = {
+  { ZTK_TAG_NEUZ_GANGLION, -1, _nzGanglionStateTagFromZTK, NULL },
+  { ZTK_TAG_NEUZ_SYNAPSE,  -1, _nzSynapseStateTagFromZTK,  NULL },
+};
+
+/* output; the numbers of tags are set in nzNetFPrintZTK(). */
+static const ZTKPrp __ztk_prp_tag_neuz_fprint[] = {
+  { ZTK_TAG_NEUZ_NET,      1, NULL, _nzNetTagFPrintZTK },
+  { ZTK_TAG_NEUZ_GANGLION, -1, NULL, _nzGanglionTagFPrintZTK },
+  { ZTK_TAG_NEUZ_SYNAPSE,  -1, NULL, _nzSynapseTagFPrintZTK },
+  { ZTK_TAG_NEUZ_NERVE,    -1, NULL, _nzNerveTagFPrintZTK },
+};
 
 /* reserve synapses to fit the capacities of ganglia. */
 static bool _nzNetFitSynapseCapacity(nzNet *net)
@@ -540,128 +1087,28 @@ static bool _nzNetFitSynapseCapacity(nzNet *net)
   return true;
 }
 
-/* set the rate scale of a synapse. */
-static bool _nzNetFromZTKSynapseRate(nzNet *net, ZTK *ztk)
-{
-  nzSynapse *syn;
-
-  if( !_nzZTKFindKey( ztk, "name" ) || !( syn = _nzNetFindSynapseFile( net, ZTKVal(ztk) ) ) ){
-    ZRUNERROR( NZ_ERR_SYNAPSE_NOT_FOUND, ZTKVal(ztk) );
-    return false;
-  }
-  if( _nzZTKFindKey( ztk, "rate" ) ) syn->rate_scale = ZTKDouble( ztk );
-  return true;
-}
-
-/* set the states of the optimizer of a synapse. */
-static bool _nzNetFromZTKSynapseState(nzNet *net, ZTK *ztk)
-{
-  nzSynapse *syn;
-
-  _nzZTKFindKey( ztk, "name" );
-  syn = _nzNetFindSynapseFile( net, ZTKVal(ztk) );
-  if( _nzZTKFindKey( ztk, "m" ) && syn->m && !zTensorCopyFromZTK( syn->m, ztk ) ) return false;
-  if( _nzZTKFindKey( ztk, "v" ) && syn->v && !zTensorCopyFromZTK( syn->v, ztk ) ) return false;
-  return true;
-}
-
-/* set the capacity, IDs and the RLS learner of a ganglion. */
-static bool _nzNetFromZTKGanglionLearning(nzNet *net, ZTK *ztk)
-{
-  nzGanglion *g;
-  int i, id;
-  double lambda, delta;
-
-  _nzZTKFindKey( ztk, "name" );
-  g = nzNetFindGanglion( net, ZTKVal(ztk) );
-  if( _nzZTKFindKey( ztk, "capacity" ) && !nzGanglionReserve( net, g, ZTKInt( ztk ) ) ) return false;
-  if( _nzZTKFindKey( ztk, "id" ) ){
-    if( _nzZTKValNum( ztk ) != nzGanglionNeuronNum(g) ){
-      ZRUNERROR( NZ_ERR_ZTK_KEY, "id", zName(g) );
-      return false;
-    }
-    for( g->id_next=0, i=0; i<nzGanglionNeuronNum(g); i++ ){
-      zIndexSetElemNC( g->id, i, ( id = ZTKInt( ztk ) ) );
-      if( id >= g->id_next ) g->id_next = id + 1;
-    }
-  }
-  if( _nzZTKFindKey( ztk, "nextid" ) && ( id = ZTKInt( ztk ) ) > g->id_next ) g->id_next = id;
-  if( _nzZTKFindKey( ztk, "disabled" ) )
-    while( ZTKValPtr(ztk) )
-      if( !nzGanglionDisableNeuron( g, ZTKInt( ztk ) ) ) return false;
-  if( _nzZTKFindKey( ztk, "rls" ) ){
-    lambda = ZTKDouble( ztk );
-    delta = ZTKDouble( ztk );
-    if( !_nzGanglionCheckRLS( g ) || !_nzGanglionSetRLS( g, lambda, delta ) ) return false;
-  }
-  return true;
-}
-
-/* set the internal states and the inverse correlation matrix of a ganglion. */
-static bool _nzNetFromZTKGanglionState(nzNet *net, ZTK *ztk)
-{
-  nzGanglion *g;
-
-  _nzZTKFindKey( ztk, "name" );
-  g = nzNetFindGanglion( net, ZTKVal(ztk) );
-  if( _nzZTKFindKey( ztk, "x" ) && ( !g->x || !zTensorCopyFromZTK( g->x, ztk ) ) ){
-    ZRUNERROR( NZ_ERR_ZTK_KEY, "x", zName(g) );
-    return false;
-  }
-  if( _nzZTKFindKey( ztk, "P" ) && ( !g->rls || !zTensorCopyFromZTK( g->rls->P, ztk ) ) ){
-    ZRUNERROR( NZ_ERR_ZTK_KEY, "P", zName(g) );
-    return false;
-  }
-  return true;
-}
-
-/* apply a function to all tags of a type. */
-static bool _nzNetFromZTKTags(nzNet *net, ZTK *ztk, const char *tag, bool (* f)(nzNet*,ZTK*))
-{
-  if( !ZTKTagRewind( ztk ) ) return true;
-  do{
-    if( ZTKTagCmp( ztk, tag ) && !f( net, ztk ) ) return false;
-  } while( ZTKTagNext( ztk ) );
-  return true;
-}
-
 /* create a network from a ZTK format processor. */
 nzNet *nzNetFromZTK(ZTK *ztk, const char *dir)
 {
-  nzNet *net = NULL;
-  char path[BUFSIZ];
-  bool found = false;
+  _nzZTKData data;
+  bool tagged;
 
-  /* a binary file is read first */
-  if( ZTKTagRewind( ztk ) ) do{
-    if( !ZTKTagCmp( ztk, NZ_ZTK_NET ) ) continue;
-    found = true;
-    if( _nzZTKFindKey( ztk, "zbd" ) ){
-      if( dir && *dir && ZTKVal(ztk)[0] != '/' ){
-        zStrCopy( path, dir, BUFSIZ );
-        zStrCat( path, "/", BUFSIZ );
-        zStrCat( path, ZTKVal(ztk), BUFSIZ );
-      } else
-        zStrCopy( path, ZTKVal(ztk), BUFSIZ );
-      if( !( net = nzNetReadZBD( path ) ) ) return NULL;
-    }
-    break;
-  } while( ZTKTagNext( ztk ) );
-  if( !net && !( net = nzNetAlloc( NULL ) ) ) return NULL;
-  if( found && !_nzNetFromZTKTags( net, ztk, NZ_ZTK_NET, _nzNetFromZTKNet ) ) goto FAILURE;
-  if( !_nzNetFromZTKTags( net, ztk, NZ_ZTK_GANGLION, _nzNetFromZTKGanglion ) ||
-      !_nzNetFromZTKTags( net, ztk, NZ_ZTK_SYNAPSE, _nzNetFromZTKSynapseValue ) ||
-      !_nzNetFromZTKTags( net, ztk, NZ_ZTK_NERVE, _nzNetFromZTKNerve ) ||
-      !_nzNetFromZTKTags( net, ztk, NZ_ZTK_SYNAPSE, _nzNetFromZTKSynapseRate ) ||
-      !_nzNetFitSynapseCapacity( net ) || !_nzNetPrepare( net ) ||
-      !_nzNetFromZTKTags( net, ztk, NZ_ZTK_GANGLION, _nzNetFromZTKGanglionLearning ) ||
-      !_nzNetPrepare( net ) ||
-      !_nzNetFromZTKTags( net, ztk, NZ_ZTK_GANGLION, _nzNetFromZTKGanglionState ) ||
-      !_nzNetFromZTKTags( net, ztk, NZ_ZTK_SYNAPSE, _nzNetFromZTKSynapseState ) ) goto FAILURE;
-  _nzNetUnnameFileSynapses( net );
-  return net;
+  _nzZTKDataInit( &data, NULL, 0, dir );
+  /* ZTKEvalTag() fails if there is no tag. */
+  if( ( tagged = ZTKTagRewind( ztk ) != NULL ) && !_ZTKEvalTag( &data, NULL, ztk, __ztk_prp_tag_neuz_zbd ) )
+    return NULL;
+  if( !data.net && !( data.net = nzNetAlloc( NULL ) ) ) return NULL;
+  if( ( tagged && !_ZTKEvalTag( &data, NULL, ztk, __ztk_prp_tag_neuz_structure ) ) ||
+      !_nzNetFitSynapseCapacity( data.net ) || !_nzNetPrepare( data.net ) ||
+      ( tagged && !_ZTKEvalTag( &data, NULL, ztk, __ztk_prp_tag_neuz_learning ) ) ||
+      !_nzNetPrepare( data.net ) ||
+      ( tagged && !_ZTKEvalTag( &data, NULL, ztk, __ztk_prp_tag_neuz_state ) ) ) goto FAILURE;
+  _nzZTKDataReset( &data );
+  _nzNetUnnameFileSynapses( data.net );
+  return data.net;
  FAILURE:
-  nzNetFree( net );
+  _nzZTKDataReset( &data );
+  nzNetFree( data.net );
   return NULL;
 }
 
@@ -682,4 +1129,41 @@ nzNet *nzNetReadZTK(const char *filename)
   net = nzNetFromZTK( &ztk, dir );
   ZTKDestroy( &ztk );
   return net;
+}
+
+/* print a network in ZTK format. */
+void nzNetFPrintZTK(FILE *fp, const nzNet *net, int flags)
+{
+  _nzZTKData data;
+  ZTKPrp *prp;
+  size_t prpnum;
+  int i, n;
+
+  prpnum = _ZTKPrpNum( __ztk_prp_tag_neuz_fprint );
+  if( !( prp = ZTKPrpDup( __ztk_prp_tag_neuz_fprint, prpnum ) ) ){
+    ZALLOCERROR();
+    return;
+  }
+  for( n=0, i=0; i<net->ganglion_num; i++ )
+    if( net->ganglion[i]->type != NZ_GANGLION_CONST ) n++;
+  ZTKPrpSetNum( prp, prpnum, ZTK_TAG_NEUZ_GANGLION, n );
+  ZTKPrpSetNum( prp, prpnum, ZTK_TAG_NEUZ_SYNAPSE, net->synapse_num );
+  ZTKPrpSetNum( prp, prpnum, ZTK_TAG_NEUZ_NERVE, net->nerve_num );
+  _nzZTKDataInit( &data, (nzNet *)net, flags, NULL );
+  ZTKPrpTagFPrint( fp, &data, prp, prpnum );
+  free( prp );
+}
+
+/* write a network to a ZTK file. */
+bool nzNetWriteZTK(const nzNet *net, const char *filename, int flags)
+{
+  FILE *fp;
+
+  if( !( fp = fopen( filename, "w" ) ) ){
+    ZOPENERROR( filename );
+    return false;
+  }
+  nzNetFPrintZTK( fp, net, flags );
+  fclose( fp );
+  return true;
 }

@@ -1,3 +1,5 @@
+2026.12.13. Renamed the key "optimizer" of neuz::net in ZTK format to "traintype" (ZTK_KEY_NEUZ_NET_TRAINTYPE). [neuz_net, neuz_net_ztk]
+2026.12.13. Rewrote nzNetFromZTK and nzNetFPrintZTK with ZTKPrp tables, and added ZTK_TAG_NEUZ_* and ZTK_KEY_NEUZ_*. [neuz_net, neuz_net_ztk]
 2026.12.13. Added figures of the files, the data structures and a time step (neuz_files.svg, neuz_structs.svg and neuz_flow.svg). [doc]
 2026.12.13. Renamed nzNetUpdateRLS and _nzGanglionUpdateRLS to nzNetTrainRLS and _nzGanglionTrainRLS, respectively. [neuz_net, neuz_net_train]
 2026.12.13. Merged neuz_check.c (nzNetGradCheck and _nzGradCheckLoss) into neuz_net_train.c. [neuz_net_train]

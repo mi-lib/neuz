@@ -571,6 +571,58 @@ __NEUZ_EXPORT bool nzNetGradCheck(nzNet *net, int step, void (* set)(nzNet*, int
 /* I/O
  * ********************************************************** */
 
+#define ZTK_TAG_NEUZ_NET                 "neuz::net"
+#define ZTK_TAG_NEUZ_GANGLION            "neuz::ganglion"
+#define ZTK_TAG_NEUZ_SYNAPSE             "neuz::synapse"
+#define ZTK_TAG_NEUZ_NERVE               "neuz::nerve"
+
+#define ZTK_KEY_NEUZ_NET_NAME            "name"
+#define ZTK_KEY_NEUZ_NET_ZBD             "zbd"
+#define ZTK_KEY_NEUZ_NET_DT              "dt"
+#define ZTK_KEY_NEUZ_NET_BPTT            "bptt"
+#define ZTK_KEY_NEUZ_NET_TRAINTYPE       "traintype"
+#define ZTK_KEY_NEUZ_NET_RATE            "rate"
+#define ZTK_KEY_NEUZ_NET_MOMENTUM        "momentum"
+#define ZTK_KEY_NEUZ_NET_BETA            "beta"
+#define ZTK_KEY_NEUZ_NET_EPS             "eps"
+#define ZTK_KEY_NEUZ_NET_DECAY           "decay"
+#define ZTK_KEY_NEUZ_NET_CLIP            "clip"
+#define ZTK_KEY_NEUZ_NET_SCHEDULE        "schedule"
+#define ZTK_KEY_NEUZ_NET_DROPOUT_PERIOD  "dropout_period"
+#define ZTK_KEY_NEUZ_NET_STEP            "step"
+
+#define ZTK_KEY_NEUZ_GANGLION_NAME       "name"
+#define ZTK_KEY_NEUZ_GANGLION_TYPE       "type"
+#define ZTK_KEY_NEUZ_GANGLION_SIZE       "size"
+#define ZTK_KEY_NEUZ_GANGLION_FUNC       "func"
+#define ZTK_KEY_NEUZ_GANGLION_DYN        "dyn"
+#define ZTK_KEY_NEUZ_GANGLION_LOSS       "loss"
+#define ZTK_KEY_NEUZ_GANGLION_DROPOUT    "dropout"
+#define ZTK_KEY_NEUZ_GANGLION_CAPACITY   "capacity"
+#define ZTK_KEY_NEUZ_GANGLION_ID         "id"
+#define ZTK_KEY_NEUZ_GANGLION_RLS        "rls"
+#define ZTK_KEY_NEUZ_GANGLION_LOSSWEIGHT "lossweight"
+#define ZTK_KEY_NEUZ_GANGLION_NEXTID     "nextid"
+#define ZTK_KEY_NEUZ_GANGLION_DISABLED   "disabled"
+#define ZTK_KEY_NEUZ_GANGLION_X          "x"
+#define ZTK_KEY_NEUZ_GANGLION_P          "P"
+
+#define ZTK_KEY_NEUZ_SYNAPSE_NAME        "name"
+#define ZTK_KEY_NEUZ_SYNAPSE_RATE        "rate"
+#define ZTK_KEY_NEUZ_SYNAPSE_VALUE       "value"
+#define ZTK_KEY_NEUZ_SYNAPSE_M           "m"
+#define ZTK_KEY_NEUZ_SYNAPSE_V           "v"
+
+#define ZTK_KEY_NEUZ_NERVE_NAME          "name"
+#define ZTK_KEY_NEUZ_NERVE_FROM          "from"
+#define ZTK_KEY_NEUZ_NERVE_TO            "to"
+#define ZTK_KEY_NEUZ_NERVE_DELAY         "delay"
+#define ZTK_KEY_NEUZ_NERVE_SYNAPSE       "synapse"
+#define ZTK_KEY_NEUZ_NERVE_TRANSPOSE     "transpose"
+#define ZTK_KEY_NEUZ_NERVE_KERNEL        "kernel"
+#define ZTK_KEY_NEUZ_NERVE_STRIDE        "stride"
+#define ZTK_KEY_NEUZ_NERVE_PAD           "pad"
+
 /*! \brief read and write a network in ZTK format.
  *
  * A network is described by tags [neuz::net], [neuz::ganglion], [neuz::synapse] and [neuz::nerve].
