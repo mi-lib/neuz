@@ -89,7 +89,7 @@ void _nzGanglionResetID(nzGanglion *g);
 bool _nzZBDWriteStr(zBinFile *bf, const char *str);
 char *_nzZBDReadStr(zBinFile *bf, char *buf, size_t size);
 bool _nzNetFWriteZBD(zBinFile *bf, const nzNet *net, int flags);
-nzNet *_nzNetFReadZBD(zBinFile *bf);
+nzNet *_nzNetFReadZBD(zBinFile *bf, nzNet *net);
 
 __END_DECLS
 

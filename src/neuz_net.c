@@ -586,38 +586,28 @@ nzSynapse *nzNetFindSynapse(const nzNet *net, const char *name)
   return NULL;
 }
 
-/* create a network. */
-nzNet *nzNetAlloc(const char *name)
+/* initialize a network. */
+void nzNetInit(nzNet *net)
 {
-  nzNet *net;
-  nzGanglion *bias;
-
-  if( !( net = zAlloc( nzNet, 1 ) ) ){
-    ZALLOCERROR();
-    return NULL;
-  }
-  if( name && !zNameSet( net, name ) ){
-    ZALLOCERROR();
-    zFree( net );
-    return NULL;
-  }
+  zNameSetPtr( net, NULL );
   net->dt = 1;
   nzTrainerInit( &net->trainer );
-  if( !( bias = _nzNetAddGanglion( net, NZ_BIAS_NAME, NZ_GANGLION_CONST, 1, 0, NULL, "identity" ) ) ||
-      !_nzNetPrepare( net ) ){
-    nzNetFree( net );
-    return NULL;
-  }
-  nzNetRefresh( net );
-  return net;
+  net->ganglion = NULL; net->ganglion_num = 0;
+  net->nerve = NULL;    net->nerve_num = 0;
+  net->synapse = NULL;  net->synapse_num = 0;
+  net->_order = NULL;
+  net->_work = NULL;
+  net->_work_size = 0;
+  net->_t = net->_grad_count = net->_dropout_t = 0;
+  net->_loss_sum = 0;
+  net->_dropout_hold = net->_locked = false;
 }
 
 /* destroy a network. */
-void nzNetFree(nzNet *net)
+void nzNetDestroy(nzNet *net)
 {
   int i;
 
-  if( !net ) return;
   for( i=0; i<net->nerve_num; i++ ) _nzNerveFree( net->nerve[i] );
   for( i=0; i<net->synapse_num; i++ ) _nzSynapseFree( net->synapse[i] );
   for( i=0; i<net->ganglion_num; i++ ) _nzGanglionFree( net->ganglion[i] );
@@ -627,7 +617,7 @@ void nzNetFree(nzNet *net)
   zFree( net->_order );
   zFree( net->_work );
   zNameFree( net );
-  zFree( net );
+  nzNetInit( net );
 }
 
 /* add a ganglion without preparing the network. */
@@ -636,6 +626,9 @@ nzGanglion *_nzNetAddGanglion(nzNet *net, const char *name, int type, int n, int
   nzGanglion *g;
 
   if( _nzNetIsLocked( net, "adding a ganglion" ) || !_nzNameIsValid( name ) ) return NULL;
+  /* the constant ganglion for biases is the first ganglion */
+  if( net->ganglion_num == 0 && type != NZ_GANGLION_CONST &&
+      !_nzNetAddGanglion( net, NZ_BIAS_NAME, NZ_GANGLION_CONST, 1, 0, NULL, "identity" ) ) return NULL;
   if( nzNetFindGanglion( net, name ) ){
     ZRUNERROR( NZ_ERR_DUP_NAME, name );
     return NULL;
@@ -1035,11 +1028,13 @@ bool nzNetSetBPTT(nzNet *net, int k, int h)
 bool nzNetSetTrainType(nzNet *net, int type)
 {
   if( _nzNetIsLocked( net, "setting the optimizer" ) ) return false;
-  if( type < NZ_TRAIN_SGD || type > NZ_TRAIN_ADAM ){
+  if( type < NZ_TRAIN_SGD || type > NZ_TRAIN_ARMIJO ){
     ZRUNERROR( NZ_ERR_UNKNOWN_OPT, "(invalid type)" );
     return false;
   }
   net->trainer.type = type;
+  net->trainer.ls_rate = 0; /* the backtracking restarts */
+  net->trainer.ls_shrink = 0;
   return _nzNetPrepare( net );
 }
 

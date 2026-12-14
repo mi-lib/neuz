@@ -23,10 +23,12 @@ nzTrainer *nzTrainerInit(nzTrainer *trainer)
   trainer->dropout = true;
   trainer->dropout_period = 1;
   trainer->step = 0;
+  trainer->ls_loss = trainer->ls_rate = 0;
+  trainer->ls_shrink = 0;
   return trainer;
 }
 
-static const char *_nz_train_type_str[] = { "sgd", "momentum", "adam", NULL };
+static const char *_nz_train_type_str[] = { "sgd", "momentum", "adam", "armijo", NULL };
 static const char *_nz_train_sched_str[] = { "const", "inv", "step", "exp", NULL };
 
 /* find an index of a name in a list. */
@@ -41,14 +43,15 @@ static int _nzTrainerQuery(const char *list[], const char *name)
 
 int nzTrainerTypeQuery(const char *name){ return _nzTrainerQuery( _nz_train_type_str, name ); }
 int nzTrainerSchedQuery(const char *name){ return _nzTrainerQuery( _nz_train_sched_str, name ); }
-const char *nzTrainerTypeStr(int type){ return type >= NZ_TRAIN_SGD && type <= NZ_TRAIN_ADAM ? _nz_train_type_str[type] : "unknown"; }
+const char *nzTrainerTypeStr(int type){ return type >= NZ_TRAIN_SGD && type <= NZ_TRAIN_ARMIJO ? _nz_train_type_str[type] : "unknown"; }
 const char *nzTrainerSchedStr(int sched){ return sched >= NZ_TRAIN_SCHED_CONST && sched <= NZ_TRAIN_SCHED_EXP ? _nz_train_sched_str[sched] : "unknown"; }
 
 /* number of state tensors required by an optimizer. */
 int nzTrainerStateNum(const nzTrainer *trainer)
 {
   switch( trainer->type ){
-  case NZ_TRAIN_MOMENTUM: return 1;
+  case NZ_TRAIN_MOMENTUM:
+  case NZ_TRAIN_ARMIJO:   return 1;
   case NZ_TRAIN_ADAM:     return 2;
   default: ;
   }

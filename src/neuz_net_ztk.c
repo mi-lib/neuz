@@ -264,6 +264,17 @@ static void *_nzNetStepFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   return obj;
 }
 
+static void *_nzNetLineSearchFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKTrainer(obj)->ls_loss = ZTKDouble( ztk );
+  _nzZTKTrainer(obj)->ls_rate = ZTKDouble( ztk );
+  _nzZTKTrainer(obj)->ls_shrink = ZTKInt( ztk );
+  if( _nzZTKTrainer(obj)->ls_rate < 0 || _nzZTKTrainer(obj)->ls_shrink < 0 || _nzZTKTrainer(obj)->ls_shrink > NZ_TRAIN_ARMIJO_SHRINK_MAX ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_NET_LINESEARCH, ZTK_TAG_NEUZ_NET );
+    return NULL;
+  }
+  return obj;
+}
+
 static bool _nzNetNameFPrintZTK(FILE *fp, int i, const void *obj){
   if( !zNamePtr(_nzZTKNet(obj)) ) return false;
   fprintf( fp, "%s\n", zNamePtr(_nzZTKNet(obj)) );
@@ -298,6 +309,11 @@ static bool _nzNetStepFPrintZTK(FILE *fp, int i, const void *obj){
   fprintf( fp, "%d\n", _nzZTKTrainer(obj)->step );
   return true;
 }
+static bool _nzNetLineSearchFPrintZTK(FILE *fp, int i, const void *obj){
+  if( !( _nzZTKDataPtr(obj)->flags & NZ_SAVE_LEARNING ) || _nzZTKTrainer(obj)->ls_rate == 0 ) return false;
+  fprintf( fp, "%.17g %.17g %d\n", _nzZTKTrainer(obj)->ls_loss, _nzZTKTrainer(obj)->ls_rate, _nzZTKTrainer(obj)->ls_shrink );
+  return true;
+}
 
 /* keys of real values of the setting of training. */
 #define _NZ_ZTK_TRAINER_DOUBLE(Name,member) \
@@ -329,6 +345,7 @@ static const ZTKPrp __ztk_prp_neuz_net[] = {
   { ZTK_KEY_NEUZ_NET_SCHEDULE,       1, _nzNetScheduleFromZTK,      _nzNetScheduleFPrintZTK },
   { ZTK_KEY_NEUZ_NET_DROPOUT_PERIOD, 1, _nzNetDropoutPeriodFromZTK, _nzNetDropoutPeriodFPrintZTK },
   { ZTK_KEY_NEUZ_NET_STEP,           1, _nzNetStepFromZTK,          _nzNetStepFPrintZTK },
+  { ZTK_KEY_NEUZ_NET_LINESEARCH,     1, _nzNetLineSearchFromZTK,    _nzNetLineSearchFPrintZTK },
 };
 
 /* read a network from a binary file. */
@@ -342,7 +359,7 @@ static void *_nzNetZBDFromZTK(void *obj, int i, void *arg, ZTK *ztk){
     zStrCat( path, ZTKVal(ztk), BUFSIZ );
   } else
     zStrCopy( path, ZTKVal(ztk), BUFSIZ );
-  return ( _nzZTKNet(obj) = nzNetReadZBD( path ) ) ? obj : NULL;
+  return nzNetReadZBD( _nzZTKNet(obj), path ) ? obj : NULL;
 }
 
 static const ZTKPrp __ztk_prp_neuz_net_zbd[] = {
@@ -537,7 +554,7 @@ static bool _nzGanglionIDIsDefault(const nzGanglion *g)
 }
 
 static void *_nzGanglionCapacityFromZTK(void *obj, int i, void *arg, ZTK *ztk){
-  return nzGanglionReserve( _nzZTKNet(obj), _nzZTKGanglion(obj), ZTKInt( ztk ) ) ? obj : NULL;
+  return nzNetGanglionReserve( _nzZTKNet(obj), _nzZTKGanglion(obj), ZTKInt( ztk ) ) ? obj : NULL;
 }
 static void *_nzGanglionIDFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   nzGanglion *g;
@@ -1137,16 +1154,16 @@ static bool _nzNetFitSynapseCapacity(nzNet *net)
 }
 
 /* create a network from a ZTK format processor. */
-nzNet *nzNetFromZTK(ZTK *ztk, const char *dir)
+nzNet *nzNetFromZTK(nzNet *net, ZTK *ztk, const char *dir)
 {
   _nzZTKData data;
   bool tagged;
 
-  _nzZTKDataInit( &data, NULL, 0, dir );
+  nzNetInit( net );
+  _nzZTKDataInit( &data, net, 0, dir );
   /* ZTKEvalTag() fails if there is no tag. */
   if( ( tagged = ZTKTagRewind( ztk ) != NULL ) && !_ZTKEvalTag( &data, NULL, ztk, __ztk_prp_tag_neuz_zbd ) )
-    return NULL;
-  if( !data.net && !( data.net = nzNetAlloc( NULL ) ) ) return NULL;
+    goto FAILURE;
   if( ( tagged && !_ZTKEvalTag( &data, NULL, ztk, __ztk_prp_tag_neuz_structure ) ) ||
       !_nzNetFitSynapseCapacity( data.net ) || !_nzNetPrepare( data.net ) ||
       ( tagged && !_ZTKEvalTag( &data, NULL, ztk, __ztk_prp_tag_neuz_learning ) ) ||
@@ -1157,17 +1174,17 @@ nzNet *nzNetFromZTK(ZTK *ztk, const char *dir)
   return data.net;
  FAILURE:
   _nzZTKDataReset( &data );
-  nzNetFree( data.net );
+  nzNetDestroy( net );
   return NULL;
 }
 
 /* read a network from a ZTK file. */
-nzNet *nzNetReadZTK(const char *filename)
+nzNet *nzNetReadZTK(nzNet *net, const char *filename)
 {
   ZTK ztk;
-  nzNet *net;
   char path[BUFSIZ], dir[BUFSIZ], file[BUFSIZ];
 
+  nzNetInit( net );
   ZTKInit( &ztk );
   if( !ZTKParse( &ztk, filename ) ){
     ZTKDestroy( &ztk );
@@ -1175,7 +1192,7 @@ nzNet *nzNetReadZTK(const char *filename)
   }
   zStrCopy( path, filename, BUFSIZ );
   zGetDirFilename( path, dir, file, BUFSIZ );
-  net = nzNetFromZTK( &ztk, dir );
+  net = nzNetFromZTK( net, &ztk, dir );
   ZTKDestroy( &ztk );
   return net;
 }

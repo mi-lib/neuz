@@ -25,8 +25,24 @@ __BEGIN_DECLS
  * gradient and its square.
  *  D. P. Kingma and J. Ba, Adam: A method for stochastic optimization, International Conference on
  *  Learning Representations (ICLR), 2015.
+ * NZ_TRAIN_ARMIJO: gradient descent with the step size chosen by backtracking on Armijo's condition
+ * L(w - a g) <= L(w) - c a |g|^2, which guarantees that the loss decreases monotonically and every limit
+ * point of the weights is a stationary point. It is only for batch learning (see nzNetTrainOnce()).
+ *  L. Armijo, Minimization of functions having Lipschitz continuous first partial derivatives, Pacific
+ *  Journal of Mathematics, 16(1), pp. 1--3, 1966.
+ *  D. P. Bertsekas, Nonlinear Programming, 2nd ed., Athena Scientific, 1999, Proposition 1.2.1.
  */
-enum{ NZ_TRAIN_SGD = 0, NZ_TRAIN_MOMENTUM, NZ_TRAIN_ADAM };
+enum{ NZ_TRAIN_SGD = 0, NZ_TRAIN_MOMENTUM, NZ_TRAIN_ADAM, NZ_TRAIN_ARMIJO };
+
+/*! \brief constants of the backtracking of NZ_TRAIN_ARMIJO.
+ *
+ * NZ_TRAIN_ARMIJO_C is the coefficient c of Armijo's condition. A step size starts from the learning
+ * rate, and is multiplied by NZ_TRAIN_ARMIJO_SHRINK every time the condition fails, at most
+ * NZ_TRAIN_ARMIJO_SHRINK_MAX times.
+ */
+#define NZ_TRAIN_ARMIJO_C          1.0e-4
+#define NZ_TRAIN_ARMIJO_SHRINK     0.5
+#define NZ_TRAIN_ARMIJO_SHRINK_MAX 8
 
 /*! \brief types of learning-rate schedules.
  *
@@ -63,6 +79,9 @@ enum{ NZ_TRAIN_SCHED_CONST = 0, NZ_TRAIN_SCHED_INV, NZ_TRAIN_SCHED_STEP, NZ_TRAI
  * \a dropout tells if dropout of ganglia is applied (see nzNetSetDropout()), and a mask of dropout is
  * drawn every \a dropout_period steps.
  * \a step is the number of updates.
+ * \a ls_loss, \a ls_rate and \a ls_shrink are the state of the backtracking of NZ_TRAIN_ARMIJO: the loss
+ * before the step on trial, the step size on trial (0 if no step is on trial) and the number of times
+ * the step size has been shrunk.
  */
 ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzTrainer ){
   int bptt_k, bptt_h;
@@ -77,13 +96,16 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzTrainer ){
   bool dropout;
   int dropout_period;
   int step;
+  double ls_loss;
+  double ls_rate;
+  int ls_shrink;
 };
 
 /*! \brief initialize a setting of training with the default values.
  *
  * nzTrainerInit() sets k = h = 1 of BPTT, Adam with r0 = 0.001, beta1 = 0.9, beta2 = 0.999, eps = 1e-8,
  * the momentum coefficient 0.9, no weight decay, no clipping, a constant schedule and dropout applied
- * with a new mask every step to \a trainer.
+ * with a new mask every step to \a trainer, and resets the state of the backtracking.
  * \return
  * nzTrainerInit() returns \a trainer.
  */
@@ -91,7 +113,8 @@ __NEUZ_EXPORT nzTrainer *nzTrainerInit(nzTrainer *trainer);
 
 /*! \brief find the type of an optimizer or a schedule by its name.
  *
- * nzTrainerTypeQuery() returns the type of an optimizer named \a name ("sgd", "momentum" or "adam").
+ * nzTrainerTypeQuery() returns the type of an optimizer named \a name ("sgd", "momentum", "adam" or
+ * "armijo").
  * nzTrainerSchedQuery() returns the type of a schedule named \a name ("const", "inv", "step" or "exp").
  * Both return -1 if the name is unknown.
  * nzTrainerTypeStr() and nzTrainerSchedStr() return the names of the types.
@@ -112,6 +135,7 @@ __NEUZ_EXPORT double nzTrainerRate(const nzTrainer *trainer);
  * nzTrainerUpdate() updates weights \a w by the gradient \a g multiplied by \a gscale (for clipping), the
  * learning rate scaled by \a rscale, and the states \a m and \a v (the null pointers if not used).
  * \a trainer->step has to be incremented before the updates of all weight tensors at a time.
+ * NZ_TRAIN_ARMIJO is not processed by it, but by nzNetTrainOnce().
  * It does not allocate memory.
  */
 __NEUZ_EXPORT void nzTrainerUpdate(const nzTrainer *trainer, zTensor w, const zTensorStruct *g, double gscale, double rscale, zTensor m, zTensor v);

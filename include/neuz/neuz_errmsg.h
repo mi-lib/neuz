@@ -49,6 +49,7 @@
 #define NZ_ERR_TOO_MANY_STATES     "dynamics %s has too many internal states"
 #define NZ_ERR_INVALID_DROPOUT     "invalid rate of dropout %g"
 #define NZ_ERR_UNKNOWN_DROPOUT_UNIT "unknown unit of dropout: %s"
+#define NZ_ERR_ARMIJO_ONLINE       "the optimizer armijo is only for batch learning; use nzNetTrainOnce()"
 #define NZ_ERR_DROPOUT_SOURCE      "dropout cannot be applied to an input or a constant ganglion %s"
 
 /* warning messages */

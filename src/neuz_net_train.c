@@ -199,6 +199,7 @@ double nzNetBackward(nzNet *net)
 
   l = _nzNetBackward( net, true );
   net->_grad_count++;
+  net->_loss_sum += l;
   return l;
 }
 
@@ -209,16 +210,98 @@ void nzNetClearGrad(nzNet *net)
 
   for( i=0; i<net->synapse_num; i++ ) zTensorZero( net->synapse[i]->g );
   net->_grad_count = 0;
+  net->_loss_sum = 0;
+}
+
+/* move weights along the stored direction of the backtracking: w -= a rscale m. */
+static void _nzNetArmijoMove(nzNet *net, double a)
+{
+  nzSynapse *syn;
+  int i, n, j, len;
+  double r, *pw, *pm;
+
+  for( i=0; i<net->synapse_num; i++ ){
+    syn = net->synapse[i];
+    if( !_nzSynapseIsTrainable( syn ) || syn->_rls ) continue;
+    r = a * syn->rate_scale;
+    len = zTensorRowLen( syn->w );
+    for( n=0; n<zTensorRowNum(syn->w); n++ ){
+      pw = zTensorRowBufNC( syn->w, n );
+      pm = zTensorRowBufNC( syn->m, n );
+      for( j=0; j<len; j++ ) pw[j] -= r * pm[j];
+    }
+  }
+}
+
+/* the directional derivative -g^T d of the loss along the stored direction d = rscale m (m = g). */
+static double _nzNetArmijoSlope(const nzNet *net)
+{
+  nzSynapse *syn;
+  double s = 0;
+  int i;
+
+  for( i=0; i<net->synapse_num; i++ ){
+    syn = net->synapse[i];
+    if( _nzSynapseIsTrainable( syn ) && !syn->_rls ) s += syn->rate_scale * zTensorSqrSum( syn->m );
+  }
+  return s;
+}
+
+/* gradient descent with backtracking on Armijo's condition. */
+/* The loss of the step on trial is the mean loss of the current batch, which is computed at the weights
+ * after the trial step. If Armijo's condition holds, the trial step is accepted and a new step is tried
+ * along the current gradient. Otherwise, the step size is shrunk along the stored direction, and the
+ * current gradient is discarded. The weights before the trial step are restored by moving back along
+ * the direction, so that no copy of the weights is needed. */
+static bool _nzNetTrainOnceArmijo(nzNet *net)
+{
+  nzTrainer *tr = &net->trainer;
+  nzSynapse *syn;
+  double l, a, s;
+  int i;
+
+  l = net->_loss_sum / net->_grad_count;
+  if( tr->ls_rate > 0 &&
+      l > tr->ls_loss - NZ_TRAIN_ARMIJO_C * tr->ls_rate * _nzNetArmijoSlope( net ) ){
+    if( tr->ls_shrink < NZ_TRAIN_ARMIJO_SHRINK_MAX ){ /* shrink the step on trial */
+      a = tr->ls_rate * NZ_TRAIN_ARMIJO_SHRINK;
+      _nzNetArmijoMove( net, a - tr->ls_rate );
+      tr->ls_rate = a;
+      tr->ls_shrink++;
+      nzNetClearGrad( net );
+      return true;
+    }
+    _nzNetArmijoMove( net, -tr->ls_rate ); /* give up the step */
+    tr->ls_rate = 0;
+    tr->ls_shrink = 0;
+    nzNetClearGrad( net );
+    return false;
+  }
+  /* accept the step on trial (if any), and try a new step along the current gradient */
+  for( i=0; i<net->synapse_num; i++ ){
+    syn = net->synapse[i];
+    if( _nzSynapseIsTrainable( syn ) && !syn->_rls ) zTensorMul( syn->g, 1.0 / net->_grad_count, syn->m );
+  }
+  tr->ls_loss = l;
+  tr->ls_shrink = 0;
+  tr->ls_rate = 0;
+  nzNetClearGrad( net );
+  if( ( s = _nzNetArmijoSlope( net ) ) == 0 ) return true; /* a stationary point */
+  tr->step++;
+  if( ( tr->ls_rate = nzTrainerRate( tr ) ) <= 0 ) return true;
+  _nzNetArmijoMove( net, tr->ls_rate );
+  return true;
 }
 
 /* update weights by the optimizer with the accumulated gradient. */
-void nzNetApplyGrad(nzNet *net)
+bool nzNetTrainOnce(nzNet *net)
 {
   nzSynapse *syn;
   double gscale, norm = 0;
   int i;
 
-  if( net->_grad_count == 0 ) return;
+  if( net->_grad_count == 0 ) return true;
+  if( net->trainer.type == NZ_TRAIN_ARMIJO ) return _nzNetTrainOnceArmijo( net );
   gscale = 1.0 / net->_grad_count;
   if( net->trainer.clip > 0 ){
     for( i=0; i<net->synapse_num; i++ ){
@@ -235,6 +318,7 @@ void nzNetApplyGrad(nzNet *net)
       nzTrainerUpdate( &net->trainer, syn->w, syn->g, gscale, syn->rate_scale, syn->m, syn->v );
   }
   nzNetClearGrad( net );
+  return true;
 }
 
 /* ********************************************************** */
@@ -307,7 +391,13 @@ double nzNetTrain(nzNet *net)
 
   l = nzNetBackward( net );
   nzNetTrainRLS( net );
-  if( net->_grad_count >= net->trainer.bptt_k ) nzNetApplyGrad( net );
+  if( net->_grad_count >= net->trainer.bptt_k ){
+    if( net->trainer.type == NZ_TRAIN_ARMIJO ){
+      ZRUNERROR( NZ_ERR_ARMIJO_ONLINE );
+      nzNetClearGrad( net );
+    } else
+      nzNetTrainOnce( net );
+  }
   return l;
 }
 

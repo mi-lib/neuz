@@ -2,6 +2,49 @@
 
 #define TOL 1.0e-6
 
+/* networks on the heap */
+
+nzNet *net_alloc(const char *name)
+{
+  nzNet *net;
+
+  if( !( net = zAlloc( nzNet, 1 ) ) ) return NULL;
+  nzNetInit( net );
+  if( name && !zNameSet( net, name ) ) zFree( net );
+  return net;
+}
+
+void net_free(nzNet *net)
+{
+  if( !net ) return;
+  nzNetDestroy( net );
+  zFree( net );
+}
+
+nzNet *net_read_ztk(const char *filename)
+{
+  nzNet *net;
+
+  if( ( net = zAlloc( nzNet, 1 ) ) && !nzNetReadZTK( net, filename ) ) zFree( net );
+  return net;
+}
+
+nzNet *net_read_zbd(const char *filename)
+{
+  nzNet *net;
+
+  if( ( net = zAlloc( nzNet, 1 ) ) && !nzNetReadZBD( net, filename ) ) zFree( net );
+  return net;
+}
+
+nzNet *net_clone(const nzNet *src)
+{
+  nzNet *net;
+
+  if( ( net = zAlloc( nzNet, 1 ) ) && !nzNetClone( src, net ) ) zFree( net );
+  return net;
+}
+
 /* output functions and dynamics */
 
 void assert_func(void)
@@ -75,7 +118,7 @@ void assert_gradcheck_mlp(void)
   double err;
 
   seq_init( &seq );
-  net = nzNetAlloc( "mlp" );
+  net = net_alloc( "mlp" );
   seq.in = nzNetAddInput( net, "in", 3, 0, NULL );
   h1 = nzNetAddGanglion( net, "h1", 4, 0, NULL, "tanh" );
   h2 = nzNetAddGanglion( net, "h2", 3, 0, NULL, "sigmoid" );
@@ -86,7 +129,7 @@ void assert_gradcheck_mlp(void)
   nzNetConnectGanglia( net, seq.in, seq.out, 0, NULL, false, NULL, NULL ); /* skip connection */
   nzNetSetLoss( net, seq.out, "squared", NULL );
   zAssert( nzNetGradCheck (MLP), nzNetGradCheck( net, 3, seq_set, &seq, TOL, &err ) );
-  nzNetFree( net );
+  net_free( net );
 }
 
 void assert_gradcheck_rnn(void)
@@ -99,7 +142,7 @@ void assert_gradcheck_rnn(void)
   bool result;
 
   seq_init( &seq );
-  net = nzNetAlloc( "rnn" );
+  net = net_alloc( "rnn" );
   seq.in = nzNetAddInput( net, "in", 2, 0, NULL );
   h = nzNetAddGanglion( net, "h", 4, 0, NULL, "tanh" );
   r = nzNetAddGanglion( net, "r", 3, 0, NULL, "identity" );
@@ -123,7 +166,7 @@ void assert_gradcheck_rnn(void)
   /* an algebraic loop is rejected */
   zAssert( nzNetConnectGanglia (algebraic loop), nzNetConnectGanglia( net, seq.out, s, 0, NULL, false, NULL, NULL ) == NULL &&
     nzNetConnectGanglia( net, seq.out, h, 0, NULL, false, NULL, NULL ) != NULL );
-  nzNetFree( net );
+  net_free( net );
 }
 
 void assert_gradcheck_dyn(void)
@@ -139,7 +182,7 @@ void assert_gradcheck_dyn(void)
 
   for( i=0; name[i]; i++ ){
     seq_init( &seq );
-    net = nzNetAlloc( "dyn" );
+    net = net_alloc( "dyn" );
     seq.in = nzNetAddInput( net, "in", 2, 0, NULL );
     g = nzNetAddGanglion( net, "g", 3, 0, NULL, "tanh" );
     seq.out = nzNetAddGanglion( net, "out", 2, 0, NULL, "identity" );
@@ -156,7 +199,7 @@ void assert_gradcheck_dyn(void)
       eprintf( "  failed: %s (%g)\n", name[i], err );
       result = false;
     }
-    nzNetFree( net );
+    net_free( net );
   }
   zAssert( nzNetGradCheck (dynamics), result );
 }
@@ -173,7 +216,7 @@ void assert_gradcheck_softmax(void)
   for( i=0; i<20; i++ ){
     seq.t[i][0] = 0.2; seq.t[i][1] = 0.5; seq.t[i][2] = 0.3; seq.t[i][3] = 0.2;
   }
-  net = nzNetAlloc( "softmax" );
+  net = net_alloc( "softmax" );
   seq.in = nzNetAddInput( net, "in", 3, 0, NULL );
   h = nzNetAddGanglion( net, "h", 4, 0, NULL, "softplus" );
   seq.out = nzNetAddGanglion( net, "out", 3, 0, NULL, "softmax" );
@@ -181,7 +224,7 @@ void assert_gradcheck_softmax(void)
   nzNetConnectGanglia( net, h, seq.out, 0, NULL, false, NULL, NULL );
   nzNetSetLoss( net, seq.out, "crossentropy", NULL );
   zAssert( nzNetGradCheck (softmax + cross entropy), nzNetGradCheck( net, 2, seq_set, &seq, TOL, &err ) );
-  nzNetFree( net );
+  net_free( net );
 }
 
 /* XOR */
@@ -194,7 +237,7 @@ void assert_xor(void)
   int i, k;
   double l;
 
-  net = nzNetAlloc( "xor" );
+  net = net_alloc( "xor" );
   in = nzNetAddInput( net, "in", 2, 0, NULL );
   h = nzNetAddGanglion( net, "h", 8, 0, NULL, "tanh" );
   out = nzNetAddGanglion( net, "out", 1, 0, NULL, "sigmoid" );
@@ -211,7 +254,7 @@ void assert_xor(void)
       nzNetUpdate( net );
       nzNetBackward( net );
     }
-    nzNetApplyGrad( net );
+    nzNetTrainOnce( net );
   }
   for( l=0, i=0; i<4; i++ ){
     nzNetRefresh( net );
@@ -222,7 +265,7 @@ void assert_xor(void)
     l += nzNetLoss( net );
   }
   zAssert( XOR learning, l < 1.0e-3 );
-  nzNetFree( net );
+  net_free( net );
 }
 
 /* I/O */
@@ -235,7 +278,7 @@ nzNet *io_net(void)
   int sp[] = { 6, 5 }, ks[] = { 3, 2 }, st[] = { 1, 2 }, pd[] = { 0, 1 }, sp2[] = { 4, 3 };
   int i, id;
 
-  net = nzNetAlloc( "io" );
+  net = net_alloc( "io" );
   in = nzNetAddInput( net, "in", 3, 0, NULL );
   img = nzNetAddInput( net, "img", 2, 2, sp );
   c = nzNetAddGanglion( net, "c", 3, 2, sp2, "relu" );
@@ -260,10 +303,10 @@ nzNet *io_net(void)
   nzNetSetRLS( net, ro, 0.99, 0.1 );
   nzSynapseSetRateScale( n1->syn, 0.5 );
   /* structural changes */
-  nzGanglionReserve( net, h, 8 );
-  id = nzGanglionInsertNeuron( net, h, 1 );
-  nzGanglionAddNeuron( net, h );
-  nzGanglionDeleteNeuron( net, h, 0 );
+  nzNetGanglionReserve( net, h, 8 );
+  id = nzNetGanglionInsertNeuron( net, h, 1 );
+  nzNetGanglionAddNeuron( net, h );
+  nzNetGanglionDeleteNeuron( net, h, 0 );
   nzGanglionDisableNeuron( h, id );
   /* some learning */
   for( i=0; i<5; i++ ){
@@ -349,25 +392,25 @@ void assert_io(void)
   zAssert( nzNetCheck (I/O sample), nzNetCheck( net ) );
   /* ZTK -> ZBD -> ZTK */
   nzNetWriteZTK( net, IO_ZTK1, NZ_SAVE_LEARNING | NZ_SAVE_STATE );
-  n1 = nzNetReadZTK( IO_ZTK1 );
+  n1 = net_read_ztk( IO_ZTK1 );
   zAssert( nzNetReadZTK (capacity), n1 && nzGanglionNeuronCapacity( nzNetFindGanglion( n1, "h" ) ) == 8 );
   /* capacities are not saved in a binary file */
-  nzGanglionShrink( n1, nzNetFindGanglion( n1, "h" ) );
+  nzNetGanglionShrink( n1, nzNetFindGanglion( n1, "h" ) );
   nzNetWriteZTK( n1, IO_ZTK1, NZ_SAVE_LEARNING | NZ_SAVE_STATE );
   result = nzNetWriteZBD( n1, IO_ZBD, NZ_SAVE_LEARNING | NZ_SAVE_STATE );
-  n2 = result ? nzNetReadZBD( IO_ZBD ) : NULL;
+  n2 = result ? net_read_zbd( IO_ZBD ) : NULL;
   result = n2 && nzNetWriteZTK( n2, IO_ZTK2, NZ_SAVE_LEARNING | NZ_SAVE_STATE ) && io_file_cmp( IO_ZTK1, IO_ZTK2 );
   zAssert( nzNetReadZTK + nzNetWriteZBD + nzNetReadZBD (round trip), result );
   /* the same behavior */
-  n3 = nzNetClone( net );
+  n3 = net_clone( net );
   zAssert( nzNetClone, n3 &&
     zTensorEqual( nzGanglionX(nzNetFindGanglion(net,"h")), nzGanglionX(nzNetFindGanglion(n3,"h")), 0 ) &&
     io_run_cmp( net, n3, 5 ) );
   zAssert( nzNetReadZTK (behavior), n1 && io_run_cmp( net, n1, 5 ) );
   zAssert( nzNetReadZBD (behavior), n2 && io_run_cmp( n1, n2, 5 ) );
-  nzNetFree( n1 );
-  nzNetFree( n2 );
-  nzNetFree( n3 );
+  net_free( n1 );
+  net_free( n2 );
+  net_free( n3 );
   /* override */
   fp = fopen( IO_ZTK3, "w" );
   fprintf( fp, "[neuz::net]\nzbd: %s\nrate: 0.25\n\n", IO_ZBD );
@@ -376,21 +419,21 @@ void assert_io(void)
   fprintf( fp, "[neuz::synapse]\nname: ro<-h\nvalue: 2 (2, 5) { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }\n\n" );
   fprintf( fp, "[neuz::nerve]\nfrom: h\nto: extra\n\n" );
   fclose( fp );
-  n1 = nzNetReadZTK( IO_ZTK3 );
+  n1 = net_read_ztk( IO_ZTK3 );
   result = n1 && nzNetTrainer(n1)->rate == 0.25 && nzNetFindGanglion( n1, "extra" ) &&
     nzGanglionNeuronCapacity( nzNetFindGanglion( n1, "h" ) ) == 10 &&
     nzNetNerveNum(n1) == nzNetNerveNum(net) + 2 && nzGanglionBias( nzNetFindGanglion( n1, "extra" ) ) &&
     zTensorElem2NC( nzSynapseW(io_find_nerve( n1, "h", "ro" )->syn), 1, 4 ) == 10 &&
     nzNetCheck( n1 );
   zAssert( nzNetReadZTK (override of a binary file), result );
-  nzNetFree( n1 );
+  net_free( n1 );
   /* inconsistent override */
   fp = fopen( IO_ZTK3, "w" );
   fprintf( fp, "[neuz::net]\nzbd: %s\n\n[neuz::ganglion]\nname: h\nsize: 7\n\n", IO_ZBD );
   fclose( fp );
   eprintf( "(an error message is expected)\n" );
-  zAssert( nzNetReadZTK (inconsistent override), !( n1 = nzNetReadZTK( IO_ZTK3 ) ) );
-  nzNetFree( net );
+  zAssert( nzNetReadZTK (inconsistent override), !( n1 = net_read_ztk( IO_ZTK3 ) ) );
+  net_free( net );
   remove( IO_ZTK1 );
   remove( IO_ZTK2 );
   remove( IO_ZTK3 );
@@ -404,7 +447,7 @@ nzNet *struct_net(nzGanglion **in, nzGanglion **h, nzGanglion **out)
   nzNet *net;
   nzNerve *n1;
 
-  net = nzNetAlloc( "struct" );
+  net = net_alloc( "struct" );
   *in = nzNetAddInput( net, "in", 3, 0, NULL );
   *h = nzNetAddGanglion( net, "h", 4, 0, NULL, "tanh" );
   *out = nzNetAddGanglion( net, "out", 2, 0, NULL, "identity" );
@@ -443,15 +486,15 @@ void assert_struct(void)
 
   net = struct_net( &in, &h, &out );
   struct_run( net, in, out, y0 );
-  id = nzGanglionInsertNeuron( net, h, 2 );
+  id = nzNetGanglionInsertNeuron( net, h, 2 );
   struct_run( net, in, out, y1 );
-  zAssert( nzGanglionInsertNeuron (output unchanged), id == 4 && nzGanglionNeuronNum(h) == 5 &&
+  zAssert( nzNetGanglionInsertNeuron (output unchanged), id == 4 && nzGanglionNeuronNum(h) == 5 &&
     nzGanglionNeuronID(h,2) == 4 && y0[0] == y1[0] && y0[1] == y1[1] );
   nzGanglionDisableNeuron( h, 1 );
   struct_run( net, in, out, y0 );
-  nzGanglionDeleteNeuron( net, h, 1 );
+  nzNetGanglionDeleteNeuron( net, h, 1 );
   struct_run( net, in, out, y1 );
-  zAssert( nzGanglionDeleteNeuron (output of a disabled neuron), nzGanglionNeuronNum(h) == 4 &&
+  zAssert( nzNetGanglionDeleteNeuron (output of a disabled neuron), nzGanglionNeuronNum(h) == 4 &&
     nzGanglionNeuronPos(h,1) < 0 && zIsTiny( y0[0] - y1[0] ) && zIsTiny( y0[1] - y1[1] ) );
   /* gradient after structural changes */
   seq_init( &seq );
@@ -461,16 +504,16 @@ void assert_struct(void)
   nzNetLockCapacity( net );
   cap = nzGanglionNeuronCapacity( h );
   for( result=true, n=nzGanglionNeuronNum(h); n<cap; n++ )
-    if( nzGanglionAddNeuron( net, h ) < 0 ) result = false;
+    if( nzNetGanglionAddNeuron( net, h ) < 0 ) result = false;
   eprintf( "(error messages are expected)\n" );
-  result = result && nzGanglionAddNeuron( net, h ) < 0 && nzGanglionNeuronNum(h) == cap &&
+  result = result && nzNetGanglionAddNeuron( net, h ) < 0 && nzGanglionNeuronNum(h) == cap &&
     nzNetCheck( net ) && !nzNetConnectGanglia( net, in, out, 0, NULL, false, NULL, NULL );
   zAssert( nzNetLockCapacity, result );
   nzNetUnlockCapacity( net );
-  result = nzGanglionAddNeuron( net, h ) >= 0 && nzGanglionNeuronCapacity(h) > cap &&
-    nzGanglionShrink( net, h ) && nzGanglionNeuronCapacity(h) == nzGanglionNeuronNum(h) && nzNetCheck( net );
-  zAssert( nzGanglionReserve + nzGanglionShrink, result );
-  nzNetFree( net );
+  result = nzNetGanglionAddNeuron( net, h ) >= 0 && nzGanglionNeuronCapacity(h) > cap &&
+    nzNetGanglionShrink( net, h ) && nzGanglionNeuronCapacity(h) == nzGanglionNeuronNum(h) && nzNetCheck( net );
+  zAssert( nzNetGanglionReserve + nzNetGanglionShrink, result );
+  net_free( net );
 }
 
 /* recursive least squares */
@@ -479,7 +522,7 @@ nzNet *rls_net(nzGanglion **in, nzGanglion **res, nzGanglion **ro)
 {
   nzNet *net;
 
-  net = nzNetAlloc( "esn" );
+  net = net_alloc( "esn" );
   *in = nzNetAddInput( net, "in", 2, 0, NULL );
   *res = nzNetAddGanglion( net, "res", 6, 0, NULL, "tanh" );
   *ro = nzNetAddGanglion( net, "ro", 2, 0, NULL, "identity" );
@@ -563,21 +606,48 @@ void assert_rls(void)
   /* deletion: the Schur complement equals the inverse of the reduced correlation matrix
    * (the regressor is the bias followed by the reservoir, so that neuron 2 of res is the 3rd) */
   r0 = rls_corr( ro );
-  nzGanglionDeleteNeuron( net, res, 2 );
+  nzNetGanglionDeleteNeuron( net, res, 2 );
   r1 = rls_corr( ro );
   for( ok=1, i=0; i<6; i++ )
     for( j=0; j<6; j++ )
       if( fabs( zMatElemNC(r1,i,j) - zMatElemNC(r0,i<3?i:i+1,j<3?j:j+1) ) > 1.0e-6 * ( 1 + fabs( zMatElemNC(r0,i<3?i:i+1,j<3?j:j+1) ) ) ) ok = 0;
-  zAssert( nzGanglionDeleteNeuron (RLS), ok );
+  zAssert( nzNetGanglionDeleteNeuron (RLS), ok );
   zMatFree( r0 );
   zMatFree( r1 );
   /* insertion: the correlation matrix is extended by delta (neuron 1 of res is the 2nd of the regressor) */
-  nzGanglionInsertNeuron( net, res, 1 );
+  nzNetGanglionInsertNeuron( net, res, 1 );
   result = zTensorShape(ro->rls->P,0) == 7 && zTensorElem2NC(ro->rls->P,2,2) == 1.0 / 0.01;
   for( i=0; i<7; i++ )
     if( i != 2 && ( zTensorElem2NC(ro->rls->P,2,i) != 0 || zTensorElem2NC(ro->rls->P,i,2) != 0 ) ) result = false;
-  zAssert( nzGanglionInsertNeuron (RLS), result && nzNetCheck( net ) );
-  nzNetFree( net );
+  zAssert( nzNetGanglionInsertNeuron (RLS), result && nzNetCheck( net ) );
+  net_free( net );
+}
+
+/* initialization and destruction */
+
+#define INIT_ZBD "neuz_test_init.zbd"
+
+void assert_init(void)
+{
+  nzNet net, net2;
+  bool result;
+
+  nzNetInit( &net );
+  result = nzNetGanglionNum(&net) == 0 && !zNamePtr(&net) && nzNetDT(&net) == 1 &&
+    nzNetWriteZBD( &net, INIT_ZBD, 0 ) && nzNetReadZBD( &net2, INIT_ZBD ) && nzNetGanglionNum(&net2) == 0;
+  nzNetDestroy( &net2 );
+  zAssert( nzNetInit (empty network), result );
+  /* the constant ganglion for biases is created with the first ganglion */
+  result = zNameSet( &net, "init" ) && nzNetAddInput( &net, "in", 2, 0, NULL ) &&
+    nzNetGanglionNum(&net) == 2 && nzGanglionType( nzNetGanglion(&net,0) ) == NZ_GANGLION_CONST &&
+    !nzNetAddInput( &net, NZ_BIAS_NAME, 1, 0, NULL );
+  nzNetDestroy( &net );
+  result = result && nzNetGanglionNum(&net) == 0 && !zNamePtr(&net);
+  nzNetDestroy( &net ); /* destroying twice is harmless */
+  eprintf( "(error messages are expected)\n" );
+  result = result && !nzNetReadZBD( &net, "neuz_test_none.zbd" ) && nzNetGanglionNum(&net) == 0;
+  zAssert( nzNetInit + nzNetDestroy, result );
+  remove( INIT_ZBD );
 }
 
 /* bias */
@@ -593,7 +663,7 @@ void assert_bias(void)
   int sp[] = { 3, 2 }, bs[] = { 2, 1 }, i, nn, ns;
   bool result;
 
-  net = nzNetAlloc( "bias" );
+  net = net_alloc( "bias" );
   in = nzNetAddInput( net, "in", 2, 0, NULL );
   h = nzNetAddGanglion( net, "h", 3, 0, NULL, "tanh" );
   c = nzNetAddGanglion( net, "c", 2, 2, sp, "identity" );
@@ -630,34 +700,34 @@ void assert_bias(void)
   /* ZTK */
   nzNetSetBias( net, h, false );
   nzNetWriteZTK( net, BIAS_ZTK, NZ_SAVE_LEARNING | NZ_SAVE_STATE );
-  n1 = nzNetReadZTK( BIAS_ZTK );
+  n1 = net_read_ztk( BIAS_ZTK );
   result = n1 && !nzGanglionBias( nzNetFindGanglion( n1, "h" ) ) && nzGanglionBias( nzNetFindGanglion( n1, "c" ) ) &&
     nzNetNerveNum(n1) == nzNetNerveNum(net) &&
     zTensorEqual( nzSynapseW(nzGanglionBias(c)), nzSynapseW(nzGanglionBias(nzNetFindGanglion(n1,"c"))), 0 );
   zAssert( nzNetReadZTK (bias), result );
-  nzNetFree( n1 );
+  net_free( n1 );
   fp = fopen( BIAS_ZTK, "w" );
   fprintf( fp, "[neuz::ganglion]\nname: in\ntype: input\nsize: 1\n\n" );
   fprintf( fp, "[neuz::ganglion]\nname: g1\nsize: 2\nbias: true b1\n\n" );
   fprintf( fp, "[neuz::ganglion]\nname: g2\nsize: 2\nbias: false\n\n" );
   fclose( fp );
-  n1 = nzNetReadZTK( BIAS_ZTK );
+  n1 = net_read_ztk( BIAS_ZTK );
   result = n1 && nzGanglionBias( nzNetFindGanglion( n1, "g1" ) ) == nzNetFindSynapse( n1, "b1" ) &&
     !nzGanglionBias( nzNetFindGanglion( n1, "g2" ) ) && !nzGanglionBias( nzNetFindGanglion( n1, "in" ) );
-  nzNetFree( n1 );
+  net_free( n1 );
   fp = fopen( BIAS_ZTK, "w" );
   fprintf( fp, "[neuz::ganglion]\nname: g\nsize: 2\n\n" );
   fprintf( fp, "[neuz::nerve]\nfrom: %s\nto: g\n\n", NZ_BIAS_NAME );
   fclose( fp );
   eprintf( "(error messages are expected)\n" );
-  n1 = nzNetReadZTK( BIAS_ZTK );
+  n1 = net_read_ztk( BIAS_ZTK );
   zAssert( nzNetReadZTK (key bias), result && !n1 );
-  nzNetFree( n1 );
+  net_free( n1 );
   remove( BIAS_ZTK );
   /* deletion of a ganglion with a bias */
   nzNetDeleteNerve( net, io_find_nerve( net, "c", "out" ) );
   zAssert( nzNetDeleteGanglion (bias), nzNetDeleteGanglion( net, out ) && nzNetSynapseNum(net) == ns - 3 && nzNetCheck( net ) );
-  nzNetFree( net );
+  net_free( net );
 }
 
 /* convolution */
@@ -671,7 +741,7 @@ void assert_gradcheck_conv(void)
   double err;
 
   seq_init( &seq );
-  net = nzNetAlloc( "cnn" );
+  net = net_alloc( "cnn" );
   seq.in = nzNetAddInput( net, "img", 2, 2, sp );
   c1 = nzNetAddGanglion( net, "c1", 3, 2, sp2, "tanh" );
   c2 = nzNetAddGanglion( net, "c2", 2, 2, sp2, "softplus" );
@@ -685,7 +755,7 @@ void assert_gradcheck_conv(void)
     if( nzGanglionBias( nzNetGanglion(net,i) ) ) zTensorRandUniform( nzSynapseW(nzGanglionBias(nzNetGanglion(net,i))), -1, 1 );
   nzNetSetLoss( net, seq.out, "squared", NULL );
   zAssert( nzNetGradCheck (convolution), nzNetGradCheck( net, 3, seq_set, &seq, TOL, &err ) );
-  nzNetFree( net );
+  net_free( net );
 }
 
 /* Jacobian */
@@ -699,7 +769,7 @@ void assert_jacobian(void)
   int i, j;
   bool result = true;
 
-  net = nzNetAlloc( "jac" );
+  net = net_alloc( "jac" );
   in = nzNetAddInput( net, "in", 3, 0, NULL );
   h = nzNetAddGanglion( net, "h", 4, 0, NULL, "tanh" );
   out = nzNetAddGanglion( net, "out", 2, 0, NULL, "sigmoid" );
@@ -722,7 +792,7 @@ void assert_jacobian(void)
   }
   zAssert( nzNetJacobian, result );
   zMatFree( jac );
-  nzNetFree( net );
+  net_free( net );
 }
 
 /* online learning by truncated BPTT */
@@ -747,7 +817,7 @@ void assert_tbptt(void)
   nzGanglion *in, *h, *out;
   double l;
 
-  net = nzNetAlloc( "predictor" );
+  net = net_alloc( "predictor" );
   in = nzNetAddInput( net, "in", 1, 0, NULL );
   h = nzNetAddGanglion( net, "h", 6, 0, NULL, "tanh" );
   out = nzNetAddGanglion( net, "out", 1, 0, NULL, "identity" );
@@ -764,7 +834,7 @@ void assert_tbptt(void)
   /* the mean loss of the zero prediction is 0.25; the loss during adaptation is evaluated, since the
    * learned recurrent network may drift without adaptation */
   zAssert( nzNetTrain (online truncated BPTT), l < 0.05 );
-  nzNetFree( net );
+  net_free( net );
 }
 
 /* optimizer */
@@ -788,7 +858,7 @@ void assert_opt(void)
   result = result && zIsTiny( nzTrainerRate( &trainer ) - 0.1 * exp( -1 ) );
   zAssert( nzTrainerRate (schedules), result );
   /* clipping: the step of SGD has the length rate x clip */
-  net = nzNetAlloc( "clip" );
+  net = net_alloc( "clip" );
   in = nzNetAddInput( net, "in", 1, 0, NULL );
   out = nzNetAddGanglion( net, "out", 2, 0, NULL, "identity" );
   nzNetSetBias( net, out, false );
@@ -803,10 +873,134 @@ void assert_opt(void)
   zTensorElem1NC( nzGanglionTarget(out), 1 ) = -100;
   nzNetUpdate( net );
   nzNetBackward( net );
-  nzNetApplyGrad( net );
+  nzNetTrainOnce( net );
   dw = sqrt( zSqr( zTensorElem2NC( w, 0, 0 ) - w0[0] ) + zSqr( zTensorElem2NC( w, 1, 0 ) - w0[1] ) );
-  zAssert( nzNetApplyGrad (clipping), zIsTiny( dw - 0.05 ) );
-  nzNetFree( net );
+  zAssert( nzNetTrainOnce (clipping), zIsTiny( dw - 0.05 ) );
+  net_free( net );
+}
+
+/* backtracking on Armijo's condition */
+
+#define ARMIJO_ZBD "neuz_test_armijo.zbd"
+#define ARMIJO_ZTK "neuz_test_armijo.ztk"
+
+/* a batch of a sample of a linear neuron y = w u + b with u = 1 and the target 0. */
+bool armijo_batch(nzNet *net)
+{
+  nzNetRefresh( net );
+  zTensorElem1NC( nzGanglionY(nzNetFindGanglion(net,"in")), 0 ) = 1;
+  zTensorElem1NC( nzGanglionTarget(nzNetFindGanglion(net,"out")), 0 ) = 0;
+  nzNetUpdate( net );
+  nzNetBackward( net );
+  return nzNetTrainOnce( net );
+}
+
+nzNet *armijo_net(double rate)
+{
+  nzNet *net;
+  nzGanglion *in, *out;
+
+  net = net_alloc( "armijo" );
+  in = nzNetAddInput( net, "in", 1, 0, NULL );
+  out = nzNetAddGanglion( net, "out", 1, 0, NULL, "identity" );
+  nzNetConnectGanglia( net, in, out, 0, NULL, false, NULL, "w" );
+  nzNetSetLoss( net, out, "squared", NULL );
+  nzNetSetTrainType( net, NZ_TRAIN_ARMIJO );
+  nzNetTrainer(net)->rate = rate;
+  zTensorElem2NC( nzSynapseW(nzNetFindSynapse(net,"w")), 0, 0 ) = 0.3;
+  zTensorElem2NC( nzSynapseW(nzGanglionBias(out)), 0, 0 ) = 0.2;
+  return net;
+}
+
+#define armijo_w(net) zTensorElem2NC( nzSynapseW(nzNetFindSynapse(net,"w")), 0, 0 )
+#define armijo_b(net) zTensorElem2NC( nzSynapseW(nzGanglionBias(nzNetFindGanglion(net,"out"))), 0, 0 )
+
+bool armijo_state_equal(nzNet *n1, nzNet *n2)
+{
+  return nzNetTrainer(n1)->ls_loss == nzNetTrainer(n2)->ls_loss &&
+         nzNetTrainer(n1)->ls_rate == nzNetTrainer(n2)->ls_rate &&
+         nzNetTrainer(n1)->ls_shrink == nzNetTrainer(n2)->ls_shrink &&
+         nzNetTrainer(n1)->step == nzNetTrainer(n2)->step &&
+         armijo_w(n1) == armijo_w(n2) && armijo_b(n1) == armijo_b(n2) &&
+         zTensorElem2NC( nzNetFindSynapse(n1,"w")->m, 0, 0 ) == zTensorElem2NC( nzNetFindSynapse(n2,"w")->m, 0, 0 );
+}
+
+void assert_armijo(void)
+{
+  double u[4][2] = { {0,0}, {0,1}, {1,0}, {1,1} }, t[4] = { 0, 1, 1, 0 };
+  nzNet *net, *n2 = NULL;
+  nzGanglion *in, *h, *out;
+  int i, k;
+  double l, l0, w0, b0;
+  bool result = true, ret;
+
+  /* the loss L = (w+b)^2/2 at (w,b) = (0.3,0.2) has the gradient (0.5,0.5); the step 1.5 overshoots
+   * to L = 0.5, and the half step 0.75 satisfies the condition. */
+  net = armijo_net( 1.5 );
+  ret = armijo_batch( net ); /* trial with the step 1.5 */
+  result = ret && nzNetTrainer(net)->ls_rate == 1.5 && zIsTiny( nzNetTrainer(net)->ls_loss - 0.125 ) &&
+    zIsTiny( armijo_w(net) + 0.45 ) && zIsTiny( armijo_b(net) + 0.55 );
+  ret = armijo_batch( net ); /* rejected, and shrunk to 0.75 */
+  result = result && ret && nzNetTrainer(net)->ls_rate == 0.75 && nzNetTrainer(net)->ls_shrink == 1 &&
+    zIsTiny( armijo_w(net) + 0.075 ) && zIsTiny( armijo_b(net) + 0.175 );
+  /* the state of the backtracking is saved */
+  result = result && nzNetWriteZBD( net, ARMIJO_ZBD, NZ_SAVE_LEARNING ) && ( n2 = net_read_zbd( ARMIJO_ZBD ) ) &&
+    armijo_state_equal( net, n2 );
+  net_free( n2 );
+  n2 = NULL;
+  result = result && nzNetWriteZTK( net, ARMIJO_ZTK, NZ_SAVE_LEARNING ) && ( n2 = net_read_ztk( ARMIJO_ZTK ) ) &&
+    armijo_state_equal( net, n2 );
+  net_free( n2 );
+  ret = armijo_batch( net ); /* accepted with L = 0.03125, and a new trial */
+  result = result && ret && nzNetTrainer(net)->ls_rate == 1.5 && nzNetTrainer(net)->ls_shrink == 0 &&
+    zIsTiny( nzNetTrainer(net)->ls_loss - 0.03125 ) && nzNetTrainer(net)->step == 2;
+  zAssert( nzNetTrainOnce (Armijo backtracking), result );
+  net_free( net );
+  remove( ARMIJO_ZBD );
+  remove( ARMIJO_ZTK );
+  /* a too large step is given up after shrunk NZ_TRAIN_ARMIJO_SHRINK_MAX times */
+  net = armijo_net( 1000 );
+  result = armijo_batch( net );
+  for( k=0; k<NZ_TRAIN_ARMIJO_SHRINK_MAX; k++ ) result = result && armijo_batch( net );
+  result = result && nzNetTrainer(net)->ls_shrink == NZ_TRAIN_ARMIJO_SHRINK_MAX && !armijo_batch( net ) &&
+    nzNetTrainer(net)->ls_rate == 0 && fabs( armijo_w(net) - 0.3 ) < 1.0e-12 && fabs( armijo_b(net) - 0.2 ) < 1.0e-12;
+  zAssert( nzNetTrainOnce (Armijo backtracking given up), result );
+  /* online learning is an error */
+  eprintf( "(an error message is expected)\n" );
+  w0 = armijo_w(net); b0 = armijo_b(net);
+  nzNetRefresh( net );
+  zTensorElem1NC( nzGanglionY(nzNetFindGanglion(net,"in")), 0 ) = 1;
+  nzNetUpdate( net );
+  nzNetTrain( net );
+  zAssert( nzNetTrain (Armijo is not for online learning), armijo_w(net) == w0 && armijo_b(net) == b0 );
+  net_free( net );
+  /* monotone decrease of the loss of XOR */
+  net = net_alloc( "xor" );
+  in = nzNetAddInput( net, "in", 2, 0, NULL );
+  h = nzNetAddGanglion( net, "h", 8, 0, NULL, "tanh" );
+  out = nzNetAddGanglion( net, "out", 1, 0, NULL, "sigmoid" );
+  nzNetConnectGanglia( net, in, h, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, out, 0, NULL, false, NULL, NULL );
+  nzNetSetLoss( net, out, "squared", NULL );
+  nzNetSetTrainType( net, NZ_TRAIN_ARMIJO );
+  nzNetTrainer(net)->rate = 10;
+  for( result=true, l0=HUGE_VAL, k=0; k<1000; k++ ){
+    for( l=0, i=0; i<4; i++ ){
+      nzNetRefresh( net );
+      zTensorElem1NC( in->y, 0 ) = u[i][0];
+      zTensorElem1NC( in->y, 1 ) = u[i][1];
+      zTensorElem1NC( out->target, 0 ) = t[i];
+      nzNetUpdate( net );
+      l += nzNetBackward( net );
+    }
+    if( !nzNetTrainOnce( net ) ) result = false;
+    if( nzNetTrainer(net)->ls_shrink == 0 ){ /* accepted */
+      if( nzNetTrainer(net)->ls_loss > l0 ) result = false;
+      l0 = nzNetTrainer(net)->ls_loss;
+    }
+  }
+  zAssert( nzNetTrainOnce (monotone decrease by Armijo backtracking), result && l0 < 1.0e-3 );
+  net_free( net );
 }
 
 /* dropout */
@@ -850,7 +1044,7 @@ void assert_dropout_unit(void)
   double sum = 0, y0;
   bool result_elem = true, result_neuron = true, result_ganglion = true;
 
-  net = nzNetAlloc( "dropout" );
+  net = net_alloc( "dropout" );
   in = nzNetAddInput( net, "in", 1, 0, NULL );
   in2 = nzNetAddInput( net, "in2", 1, 1, spatial );
   e = nzNetAddGanglion( net, "e", 200, 0, NULL, "identity" );
@@ -882,7 +1076,7 @@ void assert_dropout_unit(void)
   zAssert( nzNetSetDropout (elements), result_elem && fabs( nzero / 40000.0 - 0.5 ) < 0.015 && fabs( sum / 40000.0 - 1 ) < 0.03 );
   zAssert( nzNetSetDropout (neurons), result_neuron );
   zAssert( nzNetSetDropout (ganglion), result_ganglion && wzero > 57 && wzero < 143 );
-  nzNetFree( net );
+  net_free( net );
 }
 
 void assert_dropout_period(void)
@@ -893,7 +1087,7 @@ void assert_dropout_period(void)
   int k, zero;
   bool result;
 
-  net = nzNetAlloc( "dropout" );
+  net = net_alloc( "dropout" );
   in = nzNetAddInput( net, "in", 1, 0, NULL );
   e = nzNetAddGanglion( net, "e", 100, 0, NULL, "identity" );
   zTensorSetAll( nzSynapseW( nzNetConnectGanglia( net, in, e, 0, NULL, false, NULL, NULL )->syn ), 1 );
@@ -923,7 +1117,7 @@ void assert_dropout_period(void)
   nzNetUpdate( net );
   result = result && dropout_is_masked( e, 2, &zero ) && zero > 0;
   zAssert( nzNetDisableDropout + nzNetEnableDropout, result );
-  nzNetFree( net );
+  net_free( net );
 }
 
 /* a network with dropout of all units */
@@ -934,7 +1128,7 @@ nzNet *dropout_net(seq_t *seq)
   double y;
   int i, k;
 
-  net = nzNetAlloc( "dropout" );
+  net = net_alloc( "dropout" );
   seq->in = nzNetAddInput( net, "in", 3, 0, NULL );
   h1 = nzNetAddGanglion( net, "h1", 5, 0, NULL, "tanh" );
   h2 = nzNetAddGanglion( net, "h2", 4, 0, NULL, "softmax" );
@@ -973,12 +1167,12 @@ void assert_dropout_grad(void)
   net = dropout_net( &seq );
   zAssert( nzNetGradCheck (dropout), nzNetGradCheck( net, 4, seq_set, &seq, TOL, &err ) );
   h = nzNetFindGanglion( net, "h1" );
-  nzGanglionInsertNeuron( net, h, 2 );
-  nzGanglionDeleteNeuron( net, h, 0 );
-  zAssert( nzGanglionInsertNeuron + nzGanglionDeleteNeuron (dropout), nzNetCheck( net ) &&
-    nzGanglionReserve( net, h, 10 ) && nzGanglionShrink( net, h ) && nzNetCheck( net ) &&
+  nzNetGanglionInsertNeuron( net, h, 2 );
+  nzNetGanglionDeleteNeuron( net, h, 0 );
+  zAssert( nzNetGanglionInsertNeuron + nzNetGanglionDeleteNeuron (dropout), nzNetCheck( net ) &&
+    nzNetGanglionReserve( net, h, 10 ) && nzNetGanglionShrink( net, h ) && nzNetCheck( net ) &&
     nzNetGradCheck( net, 4, seq_set, &seq, TOL, &err ) );
-  nzNetFree( net );
+  net_free( net );
 }
 
 void assert_dropout_jacobian(void)
@@ -990,7 +1184,7 @@ void assert_dropout_jacobian(void)
   int i, j;
   bool result = true;
 
-  net = nzNetAlloc( "jac" );
+  net = net_alloc( "jac" );
   in = nzNetAddInput( net, "in", 3, 0, NULL );
   h = nzNetAddGanglion( net, "h", 6, 0, NULL, "softmax" );
   out = nzNetAddGanglion( net, "out", 2, 0, NULL, "sigmoid" );
@@ -1011,7 +1205,7 @@ void assert_dropout_jacobian(void)
   }
   zAssert( nzNetJacobian (dropout), result );
   zMatFree( jac );
-  nzNetFree( net );
+  net_free( net );
 }
 
 #define DROPOUT_ZTK1 "neuz_test_dropout1.ztk"
@@ -1037,22 +1231,22 @@ void assert_dropout_io(void)
   seq_init( &seq );
   net = dropout_net( &seq );
   nzNetTrainer(net)->dropout_period = 5;
-  result = nzNetWriteZTK( net, DROPOUT_ZTK1, 0 ) && ( n1 = nzNetReadZTK( DROPOUT_ZTK1 ) ) &&
-    nzNetWriteZBD( n1, DROPOUT_ZBD, 0 ) && ( n2 = nzNetReadZBD( DROPOUT_ZBD ) ) &&
+  result = nzNetWriteZTK( net, DROPOUT_ZTK1, 0 ) && ( n1 = net_read_ztk( DROPOUT_ZTK1 ) ) &&
+    nzNetWriteZBD( n1, DROPOUT_ZBD, 0 ) && ( n2 = net_read_zbd( DROPOUT_ZBD ) ) &&
     nzNetWriteZTK( n2, DROPOUT_ZTK2, 0 ) && io_file_cmp( DROPOUT_ZTK1, DROPOUT_ZTK2 ) &&
     dropout_cmp( net, n2, "h1" ) && dropout_cmp( net, n2, "h2" ) && dropout_cmp( net, n2, "r" ) &&
     nzNetTrainer(n2)->dropout_period == 5;
   zAssert( nzNetWriteZTK + nzNetReadZBD (dropout), result );
   if( result ){
-    nzNetFree( n1 );
-    nzNetFree( n2 );
+    net_free( n1 );
+    net_free( n2 );
   }
-  nzNetFree( net );
+  net_free( net );
   remove( DROPOUT_ZTK1 );
   remove( DROPOUT_ZTK2 );
   remove( DROPOUT_ZBD );
   /* errors */
-  net = nzNetAlloc( "dropout" );
+  net = net_alloc( "dropout" );
   in = nzNetAddInput( net, "in", 3, 0, NULL );
   h = nzNetAddGanglion( net, "h", 2, 0, NULL, "identity" );
   nzNetConnectGanglia( net, in, h, 0, NULL, false, NULL, NULL );
@@ -1064,7 +1258,7 @@ void assert_dropout_io(void)
            nzNetSetDropout( net, h, 0, NZ_DROPOUT_ELEM ) && nzNetSetRLS( net, h, 0.99, 1 ) &&
            !nzNetSetDropout( net, h, 0.5, NZ_DROPOUT_ELEM );
   zAssert( nzNetSetDropout (invalid settings), result );
-  nzNetFree( net );
+  net_free( net );
 }
 
 int main(int argc, char *argv[])
@@ -1080,11 +1274,13 @@ int main(int argc, char *argv[])
   assert_io();
   assert_struct();
   assert_rls();
+  assert_init();
   assert_bias();
   assert_gradcheck_conv();
   assert_jacobian();
   assert_tbptt();
   assert_opt();
+  assert_armijo();
   assert_dropout_unit();
   assert_dropout_period();
   assert_dropout_grad();

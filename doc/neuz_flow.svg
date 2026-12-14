@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="680" height="530" viewBox="0 0 680 530">
   <title>neuZ: a time step</title>
-  <desc>Set the inputs and the targets, and advance the network by nzNetUpdate. nzNetTrain calls nzNetBackward and nzNetTrainRLS, and nzNetApplyGrad every bptt_k calls, which updates the weights by nzTrainerUpdate. Other functions build, restructure, check and save networks.</desc>
+  <desc>Set the inputs and the targets, and advance the network by nzNetUpdate. nzNetTrain calls nzNetBackward and nzNetTrainRLS, and nzNetTrainOnce every bptt_k calls, which updates the weights by nzTrainerUpdate. Other functions build, restructure, check and save networks.</desc>
   <style>
     text { font-family: sans-serif; font-size: 12px; }
     .th { font-size: 14px; font-weight: 500; }
@@ -36,7 +36,7 @@
   <line class="arr" x1="190" y1="290" x2="190" y2="308"/>
   <g class="st"><rect x="60" y="310" width="260" height="50" rx="8"/><text class="th c" x="190" y="326">nzNetTrainRLS</text><text class="ts c" x="190" y="345">ganglia with RLS, every step</text></g>
   <line class="arr" x1="190" y1="360" x2="190" y2="378"/>
-  <g class="st"><rect x="60" y="380" width="260" height="50" rx="8"/><text class="th c" x="190" y="396">nzNetApplyGrad</text><text class="ts c" x="190" y="415">every bptt_k steps, clipping</text></g>
+  <g class="st"><rect x="60" y="380" width="260" height="50" rx="8"/><text class="th c" x="190" y="396">nzNetTrainOnce</text><text class="ts c" x="190" y="415">every bptt_k steps, clipping</text></g>
   <line class="arr" x1="190" y1="450" x2="190" y2="468"/>
   <g class="tr"><rect x="40" y="470" width="300" height="40" rx="8"/><text class="th c" x="190" y="490">nzTrainerUpdate (SGD, Adam, ...)</text></g>
 

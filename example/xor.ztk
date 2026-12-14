@@ -4,8 +4,8 @@
 
 [neuz::net]
 name: xor
-traintype: adam
-rate: 0.05
+traintype: armijo
+rate: 10
 
 [neuz::ganglion]
 name: in

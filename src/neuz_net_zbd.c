@@ -86,7 +86,10 @@ static bool _nzNetFWriteZBDNet(zBinFile *bf, const nzNet *net, int flags)
          zBinFileIntFWrite( bf, net->trainer.sched ) == 1 &&
          zBinFileDoubleArrayFWrite( bf, net->trainer.sched_prm, 2 ) == 2 &&
          zBinFileIntFWrite( bf, net->trainer.dropout_period ) == 1 &&
-         zBinFileIntFWrite( bf, flags & NZ_SAVE_LEARNING ? net->trainer.step : 0 ) == 1;
+         zBinFileIntFWrite( bf, flags & NZ_SAVE_LEARNING ? net->trainer.step : 0 ) == 1 &&
+         zBinFileDoubleFWrite( bf, flags & NZ_SAVE_LEARNING ? net->trainer.ls_loss : 0 ) == 1 &&
+         zBinFileDoubleFWrite( bf, flags & NZ_SAVE_LEARNING ? net->trainer.ls_rate : 0 ) == 1 &&
+         zBinFileIntFWrite( bf, flags & NZ_SAVE_LEARNING ? net->trainer.ls_shrink : 0 ) == 1;
 }
 
 /* write a ganglion. */
@@ -188,7 +191,7 @@ bool _nzNetFWriteZBD(zBinFile *bf, const nzNet *net, int flags)
       zBinFileIntFWrite( bf, flags ) < 1 ||
       !_nzNetFWriteZBDNet( bf, net, flags ) ) return false;
   /* ganglia except the constant ganglion for biases */
-  if( zBinFileIntFWrite( bf, net->ganglion_num - 1 ) < 1 ) return false;
+  if( zBinFileIntFWrite( bf, net->ganglion_num > 0 ? net->ganglion_num - 1 : 0 ) < 1 ) return false;
   for( i=1; i<net->ganglion_num; i++ )
     if( !_nzGanglionFWriteZBD( bf, net->ganglion[i] ) ) return false;
   /* synapses */
@@ -224,14 +227,16 @@ bool nzNetWriteZBD(const nzNet *net, const char *filename, int flags)
  * ********************************************************** */
 
 /* read settings of a network. */
-static nzNet *_nzNetFReadZBDNet(zBinFile *bf)
+static bool _nzNetFReadZBDNet(zBinFile *bf, nzNet *net)
 {
   char name[BUFSIZ];
-  nzNet *net;
 
-  if( !_nzZBDReadStr( bf, name, BUFSIZ ) ||
-      !( net = nzNetAlloc( name[0] ? name : NULL ) ) ) return NULL;
-  if( zBinFileDoubleFRead( bf, &net->dt ) == 1 &&
+  if( !_nzZBDReadStr( bf, name, BUFSIZ ) ) return false;
+  if( name[0] && !zNameSet( net, name ) ){
+    ZALLOCERROR();
+    return false;
+  }
+  return zBinFileDoubleFRead( bf, &net->dt ) == 1 &&
       zBinFileIntFRead( bf, &net->trainer.bptt_k ) == 1 &&
       zBinFileIntFRead( bf, &net->trainer.bptt_h ) == 1 &&
       zBinFileIntFRead( bf, &net->trainer.type ) == 1 &&
@@ -245,12 +250,14 @@ static nzNet *_nzNetFReadZBDNet(zBinFile *bf)
       zBinFileIntFRead( bf, &net->trainer.sched ) == 1 &&
       zBinFileDoubleArrayFRead( bf, net->trainer.sched_prm, 2 ) == 2 &&
       zBinFileIntFRead( bf, &net->trainer.dropout_period ) == 1 &&
-      zBinFileIntFRead( bf, &net->trainer.step ) == 1 && net->trainer.dropout_period >= 1 &&
+      zBinFileIntFRead( bf, &net->trainer.step ) == 1 &&
+      zBinFileDoubleFRead( bf, &net->trainer.ls_loss ) == 1 &&
+      zBinFileDoubleFRead( bf, &net->trainer.ls_rate ) == 1 &&
+      zBinFileIntFRead( bf, &net->trainer.ls_shrink ) == 1 && net->trainer.dropout_period >= 1 &&
+      net->trainer.ls_rate >= 0 && net->trainer.ls_shrink >= 0 && net->trainer.ls_shrink <= NZ_TRAIN_ARMIJO_SHRINK_MAX &&
       net->dt > 0 && net->trainer.bptt_k >= 1 && net->trainer.bptt_h >= 1 &&
-      net->trainer.type >= NZ_TRAIN_SGD && net->trainer.type <= NZ_TRAIN_ADAM &&
-      net->trainer.sched >= NZ_TRAIN_SCHED_CONST && net->trainer.sched <= NZ_TRAIN_SCHED_EXP ) return net;
-  nzNetFree( net );
-  return NULL;
+      net->trainer.type >= NZ_TRAIN_SGD && net->trainer.type <= NZ_TRAIN_ARMIJO &&
+      net->trainer.sched >= NZ_TRAIN_SCHED_CONST && net->trainer.sched <= NZ_TRAIN_SCHED_EXP;
 }
 
 /* read a ganglion. */
@@ -418,12 +425,12 @@ static bool _nzNetFReadZBDRecord(zBinFile *bf, nzNet *net)
 }
 
 /* read a network from an opened binary file. */
-nzNet *_nzNetFReadZBD(zBinFile *bf)
+nzNet *_nzNetFReadZBD(zBinFile *bf, nzNet *net)
 {
   char magic[BUFSIZ];
-  nzNet *net;
   int flags, i, n;
 
+  nzNetInit( net );
   if( !zBinFileHeaderFRead( bf ) ||
       !_nzZBDReadStr( bf, magic, BUFSIZ ) || strcmp( magic, NZ_ZBD_MAGIC ) != 0 ){
     ZRUNERROR( NZ_ERR_ZBD_FORMAT, "(unknown magic)" );
@@ -433,7 +440,7 @@ nzNet *_nzNetFReadZBD(zBinFile *bf)
     ZRUNERROR( NZ_ERR_ZBD_VERSION, bf->version );
     return NULL;
   }
-  if( zBinFileIntFRead( bf, &flags ) < 1 || !( net = _nzNetFReadZBDNet( bf ) ) ) return NULL;
+  if( zBinFileIntFRead( bf, &flags ) < 1 || !_nzNetFReadZBDNet( bf, net ) ) goto FAILURE;
   if( zBinFileIntFRead( bf, &n ) < 1 ) goto FAILURE;
   for( i=0; i<n; i++ )
     if( !_nzGanglionFReadZBD( bf, net ) ) goto FAILURE;
@@ -450,18 +457,18 @@ nzNet *_nzNetFReadZBD(zBinFile *bf)
   _nzNetUnnameFileSynapses( net );
   return net;
  FAILURE:
-  nzNetFree( net );
+  nzNetDestroy( net );
   return NULL;
 }
 
 /* read a network from a binary file. */
-nzNet *nzNetReadZBD(const char *filename)
+nzNet *nzNetReadZBD(nzNet *net, const char *filename)
 {
   zBinFile bf;
-  nzNet *net;
 
+  nzNetInit( net );
   if( !zBinFileOpen( &bf, filename, "rb" ) ) return NULL;
-  if( !( net = _nzNetFReadZBD( &bf ) ) ) ZRUNERROR( NZ_ERR_ZBD_FORMAT, filename );
+  if( !( net = _nzNetFReadZBD( &bf, net ) ) ) ZRUNERROR( NZ_ERR_ZBD_FORMAT, filename );
   zBinFileClose( &bf );
   return net;
 }
@@ -471,19 +478,20 @@ nzNet *nzNetReadZBD(const char *filename)
  * ********************************************************** */
 
 /* clone a network through a temporary binary file. */
-nzNet *nzNetClone(const nzNet *net)
+nzNet *nzNetClone(const nzNet *net, nzNet *clone)
 {
   zBinFile bf;
-  nzNet *clone = NULL;
 
+  nzNetInit( clone );
   if( !( bf._fp = tmpfile() ) ){
     ZOPENERROR( "(temporary file)" );
     return NULL;
   }
   if( _nzNetFWriteZBD( &bf, net, NZ_SAVE_LEARNING | NZ_SAVE_STATE ) ){
     rewind( bf._fp );
-    clone = _nzNetFReadZBD( &bf );
-  }
+    clone = _nzNetFReadZBD( &bf, clone );
+  } else
+    clone = NULL;
   zBinFileClose( &bf );
   return clone;
 }

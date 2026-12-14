@@ -120,7 +120,7 @@ static bool _nzRLSReserve(nzRLS *rls, int capacity)
 }
 
 /* increase the capacity of a ganglion. */
-bool nzGanglionReserve(nzNet *net, nzGanglion *g, int capacity)
+bool nzNetGanglionReserve(nzNet *net, nzGanglion *g, int capacity)
 {
   nzNerve *nerve;
   zTensor t;
@@ -152,7 +152,7 @@ static bool _nzTensorShrinkKeep(zTensor t, int axis, int capacity)
 }
 
 /* decrease the capacity of a ganglion to the number of neurons. */
-bool nzGanglionShrink(nzNet *net, nzGanglion *g)
+bool nzNetGanglionShrink(nzNet *net, nzGanglion *g)
 {
   nzNerve *nerve;
   zTensor t;
@@ -227,7 +227,7 @@ static bool _nzGanglionPrepareInsert(nzNet *net, nzGanglion *g)
   }
   cap = nzGanglionNeuronCapacity( g );
   cap = zMax( 2*cap, 4 );
-  if( !nzGanglionReserve( net, g, cap ) ) return false;
+  if( !nzNetGanglionReserve( net, g, cap ) ) return false;
   /* synapses and RLS learners may be short of capacity even if the ganglion has room */
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
@@ -276,7 +276,7 @@ static void _nzNerveInitRow(nzNerve *nerve, int pos)
 }
 
 /* insert a neuron to a ganglion. */
-int nzGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos)
+int nzNetGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos)
 {
   nzNerve *nerve;
   nzGanglion *h;
@@ -365,9 +365,9 @@ int nzGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos)
 }
 
 /* add a neuron to the end of a ganglion. */
-int nzGanglionAddNeuron(nzNet *net, nzGanglion *g)
+int nzNetGanglionAddNeuron(nzNet *net, nzGanglion *g)
 {
-  return nzGanglionInsertNeuron( net, g, nzGanglionNeuronNum(g) );
+  return nzNetGanglionInsertNeuron( net, g, nzGanglionNeuronNum(g) );
 }
 
 /* shrink the inverse correlation matrix of an RLS learner by the Schur complement at an index. */
@@ -390,7 +390,7 @@ static void _nzRLSDeleteIndex(nzRLS *rls, int d)
 }
 
 /* delete a neuron from a ganglion. */
-bool nzGanglionDeleteNeuron(nzNet *net, nzGanglion *g, int id)
+bool nzNetGanglionDeleteNeuron(nzNet *net, nzGanglion *g, int id)
 {
   nzNerve *nerve;
   nzGanglion *h;
