@@ -17,7 +17,6 @@ int main(int argc, char *argv[])
   nzNetConnectGanglia( net, in, h, 0, NULL, false, NULL, NULL );
   nzNetConnectGanglia( net, in, h, 1, NULL, false, NULL, NULL ); /* the input one step before */
   nzNetConnectGanglia( net, h, h, 1, NULL, false, NULL, NULL );  /* recurrence */
-  nzNetConnectGanglia( net, nzNetBias(net), h, 0, NULL, false, NULL, NULL );
   nzNetConnectGanglia( net, h, out, 0, NULL, false, NULL, NULL );
   nzNetSetLoss( net, out, "squared", NULL );
   nzNetSetBPTT( net, 2, 8 ); /* update every 2 steps with a window of 8 steps */

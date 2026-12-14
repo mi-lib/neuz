@@ -33,7 +33,6 @@ int main(int argc, char *argv[])
   nzNetConnectGangliaConv( net, in, c1, 0, &k3, NULL, NULL, NULL, NULL, NULL );
   nzNetConnectGangliaConv( net, c1, c2, 0, &k4, &s2, NULL, NULL, NULL, NULL );
   nzNetConnectGanglia( net, c2, out, 0, NULL, false, NULL, NULL );      /* fully connected */
-  nzNetConnectGanglia( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
   nzNetSetLoss( net, out, "crossentropy", NULL );
   nzNetTrainer(net)->rate = 0.003;
   for( k=0; k<20000; k++ ){

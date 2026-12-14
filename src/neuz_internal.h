@@ -20,6 +20,16 @@ __BEGIN_DECLS
 /* check if a ganglion is evaluated without delay from its inputs. */
 #define _nzGanglionIsStatic(g) ( (g)->type == NZ_GANGLION_NORMAL && nzDynIsNone( &(g)->dyn ) )
 
+/* check if a nerve is a dense nerve from a ganglion without spatial axes to a ganglion with spatial axes,
+ * which adds the same values at all spatial positions (broadcast). */
+#define _nzNerveIsBroadcast(nerve) ( (nerve)->type == NZ_NERVE_DENSE && (nerve)->src->z->rank == 1 && (nerve)->dst->z->rank > 1 )
+
+/* check if a nerve is the bias of its destination ganglion. */
+#define _nzNerveIsBias(nerve) ( (nerve)->src->type == NZ_GANGLION_CONST )
+
+/* the constant ganglion for biases. */
+#define _nzNetBias(net) (net)->ganglion[0]
+
 /* check if a synapse is updated by the optimizer. */
 #define _nzSynapseIsTrainable(s) ( (s)->rate_scale != 0 )
 
@@ -33,6 +43,10 @@ bool _nzSynapsePrepareTrain(nzSynapse *syn, int nstate);
 
 /* the shape and the capacity of the weights of a nerve. */
 bool _nzNerveWeightShape(const nzNerve *nerve, int *rank, int shape[], int capacity[]);
+
+/* bias of a ganglion */
+nzNerve *_nzGanglionBiasNerve(const nzGanglion *g);
+nzNerve *_nzNetAddBias(nzNet *net, nzGanglion *g, const char *synname);
 
 /* kernels of nerves */
 void _nzNerveForward(const nzNerve *nerve, const double *ysrc, double *zdst);

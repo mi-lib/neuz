@@ -14,9 +14,7 @@ int main(int argc, char *argv[])
   h = nzNetAddGanglion( net, "h", 8, 0, NULL, "tanh" );
   out = nzNetAddGanglion( net, "out", 1, 0, NULL, "sigmoid" );
   nzNetConnectGanglia( net, in, h, 0, NULL, false, NULL, NULL );
-  nzNetConnectGanglia( net, nzNetBias(net), h, 0, NULL, false, NULL, NULL );
   nzNetConnectGanglia( net, h, out, 0, NULL, false, NULL, NULL );
-  nzNetConnectGanglia( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
   nzNetSetLoss( net, out, "squared", NULL );
   nzNetTrainer(net)->rate = 0.05;
   for( k=0; k<3000; k++ ){

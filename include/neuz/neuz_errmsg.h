@@ -32,6 +32,7 @@
 #define NZ_ERR_SYNAPSE_SHAPE       "synapse %s has an inconsistent shape"
 #define NZ_ERR_ALGEBRAIC_LOOP      "algebraic loop through %s (every loop needs a delay)"
 #define NZ_ERR_NERVE_TO_SOURCE     "a nerve cannot enter an input or a constant ganglion %s"
+#define NZ_ERR_NERVE_FROM_BIAS     "a nerve from the constant ganglion cannot be added to %s; set a bias instead"
 #define NZ_ERR_LOCKED              "capacity is locked; %s is not allowed"
 #define NZ_ERR_CAPACITY            "capacity of %s is not enough"
 #define NZ_ERR_RLS_CONDITION       "RLS cannot be attached to %s: %s"

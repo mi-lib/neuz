@@ -1,3 +1,12 @@
+2026.12.14. Added tests of biases (nzNetSetBias, nzGanglionBias, broadcast of biases, the key bias and invalid nerves from the constant ganglion) and a broadcast nerve in the gradient check of convolution. Removed explicit bias nerves from tests and examples, and nzNetBias from them. [test, example]
+2026.12.14. Added _nzGanglionBiasFromZTK, _nzGanglionBiasFPrintZTK, and _nzNetPrintedNerve. [neuz_net, neuz_net_ztk]
+2026.12.14. Added the key "bias" of neuz::ganglion in ZTK format (ZTK_KEY_NEUZ_GANGLION_BIAS). [neuz_net_ztk]
+2026.12.14. Added _nzGanglionBiasNerve, _nzNetAddBias, _nzNerveIsBias, and _nzNetBias. [neuz_net]
+2026.12.14. Modified nzNetDeleteGanglion to delete the bias together. [neuz_net]
+2026.12.14. Made nzNetConnectGanglia and nzNetConnectGangliaConv refuse the constant ganglion as the source (NZ_ERR_NERVE_FROM_BIAS).
+2026.12.14. Made the bias an attribute of a ganglion, added nzNetSetBias to give or remove it, and removed nzNetBias. [neuz_net]
+2026.12.14. Modified _nzNerveInitWeight and _nzNerveInitRow to initialize biases to be zero. [neuz_net, neuz_net_restruct]
+2026.12.14. Added a broadcast dense nerve from a ganglion without spatial axes to a ganglion with spatial axes, which adds the same values at all spatial positions (_nzNerveIsBroadcast), in _nzNerveWeightShape, _nzNerveCheckWeight, _nzNerveForward, _nzNerveBackward, and _nzNerveCost. [neuz_net, neuz_net_restruct, neuz_net_update]
 2026.12.13. Renamed the key "optimizer" of neuz::net in ZTK format to "traintype" (ZTK_KEY_NEUZ_NET_TRAINTYPE). [neuz_net, neuz_net_ztk]
 2026.12.13. Rewrote nzNetFromZTK and nzNetFPrintZTK with ZTKPrp tables, and added ZTK_TAG_NEUZ_* and ZTK_KEY_NEUZ_*. [neuz_net, neuz_net_ztk]
 2026.12.13. Added figures of the files, the data structures and a time step (neuz_files.svg, neuz_structs.svg and neuz_flow.svg). [doc]

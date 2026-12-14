@@ -255,6 +255,9 @@ static void _nzNerveInitRow(nzNerve *nerve, int pos)
   fan_out = nzGanglionNeuronNum( nerve->dst );
   if( nerve->type == NZ_NERVE_CONV )
     for( i=2; i<w->rank; i++ ) fan_out *= zTensorShape( w, i );
+  if( _nzNerveIsBias( nerve ) ) /* biases are initialized to zero */
+    r = 0;
+  else
   if( nerve->dst->func.com == &nz_func_relu || nerve->dst->func.com == &nz_func_leakyrelu )
     r = fan_in > 0 ? sqrt( 6.0 / fan_in ) : 0;
   else
@@ -549,6 +552,9 @@ static bool _nzNerveCheckWeight(const nzNerve *nerve)
     if( w->rank != nsp + 2 ) return false;
     for( i=0; i<nsp; i++ )
       if( w->shape[i+2] != sz->shape[i+1] ) return false;
+  } else
+  if( sz->rank == 1 ){ /* broadcast */
+    if( w->rank != 2 ) return false;
   } else{
     if( w->rank != 2 || dz->rank != sz->rank ) return false;
     for( i=1; i<sz->rank; i++ )

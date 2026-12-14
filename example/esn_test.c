@@ -20,14 +20,12 @@ int main(int argc, char *argv[])
   nerve = nzNetConnectGanglia( net, in, res, 0, NULL, false, NULL, NULL );
   nzSynapseSetRateScale( nerve->syn, 0 );
   zTensorRandUniform( nzSynapseW(nerve->syn), -1, 1 );
-  nerve = nzNetConnectGanglia( net, nzNetBias(net), res, 0, NULL, false, NULL, NULL );
-  nzSynapseSetRateScale( nerve->syn, 0 );
-  zTensorRandUniform( nzSynapseW(nerve->syn), -1, 1 );
+  nzSynapseSetRateScale( nzGanglionBias(res), 0 );
+  zTensorRandUniform( nzSynapseW(nzGanglionBias(res)), -1, 1 );
   nerve = nzNetConnectGanglia( net, res, res, 1, NULL, false, NULL, NULL );
   nzSynapseSetRateScale( nerve->syn, 0 );
   zTensorRandUniform( nzSynapseW(nerve->syn), -0.15, 0.15 ); /* a moderate spectral radius */
   nzNetConnectGanglia( net, res, ro, 0, NULL, false, NULL, NULL );
-  nzNetConnectGanglia( net, nzNetBias(net), ro, 0, NULL, false, NULL, NULL );
   nzNetSetLoss( net, ro, "squared", NULL );
   nzNetSetRLS( net, ro, 0.999, 0.01 );
   for( k=0; k<3000; k++ ){

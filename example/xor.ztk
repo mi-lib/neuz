@@ -1,5 +1,6 @@
 % a network to learn XOR, described only in ASCII.
 % nerves without synapses get new synapses initialized by random numbers.
+% every normal ganglion has a bias by default, which is initialized to zero.
 
 [neuz::net]
 name: xor
@@ -27,13 +28,6 @@ from: in
 to: h
 
 [neuz::nerve]
-from: bias
-to: h
-
-[neuz::nerve]
 from: h
 to: out
 
-[neuz::nerve]
-from: bias
-to: out

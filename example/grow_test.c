@@ -21,9 +21,7 @@ int main(int argc, char *argv[])
   h = nzNetAddGanglion( net, "h", 1, 0, NULL, "tanh" );
   out = nzNetAddGanglion( net, "out", 1, 0, NULL, "identity" );
   nzNetConnectGanglia( net, in, h, 0, NULL, false, NULL, NULL );
-  nzNetConnectGanglia( net, nzNetBias(net), h, 0, NULL, false, NULL, NULL );
   nzNetConnectGanglia( net, h, out, 0, NULL, false, NULL, NULL );
-  nzNetConnectGanglia( net, nzNetBias(net), out, 0, NULL, false, NULL, NULL );
   nzNetSetLoss( net, out, "squared", NULL );
   nzNetTrainer(net)->rate = 0.01;
   nzGanglionReserve( net, h, CAPACITY ); /* reserve before the loop */

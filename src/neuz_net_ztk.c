@@ -100,7 +100,8 @@ typedef struct{
   char name[BUFSIZ];
   bool named;
   int type, n, nsp, *spatial;
-  bool sized;
+  bool sized, created;
+  int bias; /* -1 if unspecified */
   nzGanglion *g;
   nzSynapse *syn;
   nzNerve *nerve;
@@ -136,7 +137,8 @@ static void _nzZTKDataReset(_nzZTKData *data)
   zFree( data->stride );
   zFree( data->pad );
   data->name[0] = data->synname[0] = '\0';
-  data->named = data->sized = data->transpose = false;
+  data->named = data->sized = data->created = data->transpose = false;
+  data->bias = -1;
   data->type = NZ_GANGLION_NORMAL;
   data->n = data->nsp = data->delay = 0;
   data->nksize = data->nstride = data->npad = 0;
@@ -448,6 +450,17 @@ static void *_nzGanglionLossFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   _nzZTKDoubles( ztk, prm, com->prm_num );
   return _nzGanglionSetLoss( _nzZTKGanglion(obj), com->typestr, prm ) ? obj : NULL;
 }
+static void *_nzGanglionBiasFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  _nzZTKData *data = (_nzZTKData *)obj;
+
+  if( ZTKValCmp( ztk, "true" ) ) data->bias = 1; else
+  if( ZTKValCmp( ztk, "false" ) ) data->bias = 0; else{
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_BIAS, data->name );
+    return NULL;
+  }
+  if( ZTKValNext( ztk ) ) zStrCopy( data->synname, ZTKVal(ztk), BUFSIZ );
+  return obj;
+}
 static void *_nzGanglionDropoutFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   nzGanglion *g;
 
@@ -482,6 +495,20 @@ static bool _nzGanglionLossFPrintZTK(FILE *fp, int i, const void *obj){
   _nzZTKFPrintType( fp, nzLossTypeStr( loss ), loss->prm, nzLossPrmNum( loss ) );
   return true;
 }
+static bool _nzGanglionBiasFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzGanglion *g = _nzZTKGanglion(obj);
+  const nzSynapse *syn;
+
+  if( g->type != NZ_GANGLION_NORMAL ) return false;
+  if( !( syn = nzGanglionBias( g ) ) )
+    fprintf( fp, "false\n" );
+  else
+  if( zNamePtr(syn) )
+    fprintf( fp, "true %s\n", zNamePtr(syn) );
+  else
+    return false; /* default */
+  return true;
+}
 static bool _nzGanglionDropoutFPrintZTK(FILE *fp, int i, const void *obj){
   const nzGanglion *g = _nzZTKGanglion(obj);
 
@@ -494,6 +521,7 @@ static const ZTKPrp __ztk_prp_neuz_ganglion_func[] = {
   { ZTK_KEY_NEUZ_GANGLION_FUNC,    1, _nzGanglionFuncFromZTK,    _nzGanglionFuncFPrintZTK },
   { ZTK_KEY_NEUZ_GANGLION_DYN,     1, _nzGanglionDynFromZTK,     _nzGanglionDynFPrintZTK },
   { ZTK_KEY_NEUZ_GANGLION_LOSS,    1, _nzGanglionLossFromZTK,    _nzGanglionLossFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_BIAS,    1, _nzGanglionBiasFromZTK,    _nzGanglionBiasFPrintZTK },
   { ZTK_KEY_NEUZ_GANGLION_DROPOUT, 1, _nzGanglionDropoutFromZTK, _nzGanglionDropoutFPrintZTK },
 };
 
@@ -690,15 +718,22 @@ static void *_nzGanglionTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
       if( g->z->rank != data->nsp + 1 || nzGanglionNeuronNum(g) != data->n || g->type != data->type ) goto INCONSISTENT;
       for( j=0; j<data->nsp; j++ )
         if( g->z->shape[j+1] != data->spatial[j] ) goto INCONSISTENT;
-    } else
-    if( !( g = _nzNetAddGanglion( data->net, data->name, data->type, data->n, data->nsp, data->spatial, NULL ) ) ) return NULL;
+    } else{
+      if( !( g = _nzNetAddGanglion( data->net, data->name, data->type, data->n, data->nsp, data->spatial, NULL ) ) ) return NULL;
+      data->created = true;
+    }
   } else
   if( !( g = nzNetFindGanglion( data->net, data->name ) ) ){
     ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_SIZE, data->name );
     return NULL;
   }
   data->g = g;
-  return __nzZTKEvalKey( data, ztk, __ztk_prp_neuz_ganglion_func );
+  if( !__nzZTKEvalKey( data, ztk, __ztk_prp_neuz_ganglion_func ) ) return NULL;
+  /* a new normal ganglion has a bias by default, and an existing one is unchanged */
+  if( data->bias < 0 ? data->created && g->type == NZ_GANGLION_NORMAL : data->bias == 1 )
+    return _nzNetAddBias( data->net, g, data->synname[0] ? data->synname : NULL ) ? obj : NULL;
+  if( data->bias == 0 && _nzGanglionBiasNerve( g ) ) goto INCONSISTENT; /* nothing is deleted */
+  return obj;
  INCONSISTENT:
   ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, data->name );
   return NULL;
@@ -1008,6 +1043,10 @@ static void *_nzNerveTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
     ZRUNERROR( NZ_ERR_ZTK_KEY, data->src ? ZTK_KEY_NEUZ_NERVE_TO : ZTK_KEY_NEUZ_NERVE_FROM, ZTK_TAG_NEUZ_NERVE );
     return NULL;
   }
+  if( data->src->type == NZ_GANGLION_CONST ){
+    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(data->dst) );
+    return NULL;
+  }
   if( data->synname[0] ) syn = _nzNetFindSynapseFile( data->net, data->synname );
   if( ( nerve = _nzNetFindNerveZTK( data->net, name, data->src, data->dst, data->delay ) ) ){ /* override */
     if( nerve->src != data->src || nerve->dst != data->dst || nerve->delay != data->delay ||
@@ -1023,8 +1062,18 @@ static void *_nzNerveTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
     syn, data->transpose, name, !syn && data->synname[0] ? data->synname : NULL ) ? obj : NULL;
 }
 
+/* the i-th nerve to be printed (biases are printed as keys of ganglia). */
+static nzNerve *_nzNetPrintedNerve(const nzNet *net, int i)
+{
+  int j;
+
+  for( j=0; j<net->nerve_num; j++ )
+    if( !_nzNerveIsBias( net->nerve[j] ) && i-- == 0 ) return net->nerve[j];
+  return NULL;
+}
+
 static bool _nzNerveTagFPrintZTK(FILE *fp, int i, const void *obj){
-  _nzZTKNerve(obj) = _nzZTKNet(obj)->nerve[i];
+  _nzZTKNerve(obj) = _nzNetPrintedNerve( _nzZTKNet(obj), i );
   _ZTKPrpKeyFPrint( fp, obj, __ztk_prp_neuz_nerve );
   fprintf( fp, "\n" );
   return true;
@@ -1148,7 +1197,9 @@ void nzNetFPrintZTK(FILE *fp, const nzNet *net, int flags)
     if( net->ganglion[i]->type != NZ_GANGLION_CONST ) n++;
   ZTKPrpSetNum( prp, prpnum, ZTK_TAG_NEUZ_GANGLION, n );
   ZTKPrpSetNum( prp, prpnum, ZTK_TAG_NEUZ_SYNAPSE, net->synapse_num );
-  ZTKPrpSetNum( prp, prpnum, ZTK_TAG_NEUZ_NERVE, net->nerve_num );
+  for( n=0, i=0; i<net->nerve_num; i++ )
+    if( !_nzNerveIsBias( net->nerve[i] ) ) n++;
+  ZTKPrpSetNum( prp, prpnum, ZTK_TAG_NEUZ_NERVE, n );
   _nzZTKDataInit( &data, (nzNet *)net, flags, NULL );
   ZTKPrpTagFPrint( fp, &data, prp, prpnum );
   free( prp );

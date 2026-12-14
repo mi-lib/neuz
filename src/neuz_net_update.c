@@ -85,6 +85,13 @@ void _nzNerveForward(const nzNerve *nerve, const double *ysrc, double *zdst)
     }
     return;
   }
+  if( _nzNerveIsBroadcast( nerve ) ){ /* from a ganglion without spatial axes to a spatial one */
+    for( i=0; i<nd; i++ ){
+      for( s=0, j=0; j<ns; j++ ) s += _nzDenseW( w, nerve->transpose, i, j ) * ysrc[j*nss];
+      for( p=0; p<dst->_sp_num; p++ ) zdst[i*nsd+dst->_sp_off[p]] += s;
+    }
+    return;
+  }
   if( dst->_sp_num == 1 && !nerve->transpose ){ /* fast path for ganglia without spatial axes */
     for( i=0; i<nd; i++ ){
       wb = w->buf + i*w->stride[0];
@@ -144,6 +151,18 @@ void _nzNerveBackward(const nzNerve *nerve, const double *gz, const double *ysrc
           if( gw ) gw[wi] += gzi * ysrc[soff];
           if( gysrc ) gysrc[soff] += w->buf[wi] * gzi;
         }
+    }
+    return;
+  }
+  if( _nzNerveIsBroadcast( nerve ) ){ /* the adjoint is summed over all spatial positions */
+    for( i=0; i<nd; i++ ){
+      for( gzi=0, p=0; p<dst->_sp_num; p++ ) gzi += gz[i*nsd+dst->_sp_off[p]];
+      if( gzi == 0 ) continue;
+      for( j=0; j<ns; j++ ){
+        wi = nerve->transpose ? j*w->stride[0] + i : i*w->stride[0] + j;
+        if( gw ) gw[wi] += gzi * ysrc[j*nss];
+        if( gysrc ) gysrc[j*nss] += w->buf[wi] * gzi;
+      }
     }
     return;
   }
@@ -391,6 +410,8 @@ static double _nzNerveCost(const nzNerve *nerve)
   c = (double)nzGanglionNeuronNum( nerve->dst ) * nzGanglionNeuronNum( nerve->src );
   if( nerve->type == NZ_NERVE_CONV )
     return c * nerve->dst->_sp_num * _nzConvKernelNum( nerve );
+  if( _nzNerveIsBroadcast( nerve ) )
+    return c + (double)nzGanglionNeuronNum( nerve->dst ) * nerve->dst->_sp_num;
   return c * ( nerve->_wsp_off ? nerve->src->_sp_num : nerve->dst->_sp_num );
 }
 

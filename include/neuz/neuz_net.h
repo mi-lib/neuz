@@ -67,7 +67,8 @@ enum{
   NZ_GANGLION_CONST,      /*!< ganglion of one neuron whose output is always 1 (bias) */
 };
 
-/*! \brief the name of the constant ganglion for biases, which every network has. */
+/*! \brief the name of the constant ganglion for biases, which every network has internally. It cannot
+ * be used as the name of another ganglion. */
 #define NZ_BIAS_NAME "bias"
 
 /*! \brief units of dropout. */
@@ -275,7 +276,6 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
 #define nzNetNerve(net,i)       (net)->nerve[(i)]
 #define nzNetSynapseNum(net)    (net)->synapse_num
 #define nzNetSynapse(net,i)     (net)->synapse[(i)]
-#define nzNetBias(net)          (net)->ganglion[0]
 #define nzNetCapacityIsLocked(net) (net)->_locked
 
 /*! \brief create and destroy a network.
@@ -301,6 +301,7 @@ __NEUZ_EXPORT nzSynapse *nzNetFindSynapse(const nzNet *net, const char *name);
  * is the number of spatial axes, and \a spatial is the array of their sizes (the null pointer if
  * \a spatial_num is 0). \a func is the name of the output function.
  * nzNetAddInput() adds an input ganglion, whose outputs are given from outside.
+ * A ganglion added by nzNetAddGanglion() has a bias, which is initialized to zero (see nzNetSetBias()).
  * The capacity of the axis of neurons is the same with \a n; use nzGanglionReserve() to increase it.
  * A name is required, which must not contain '/', and must be unique in the network.
  * They allocate memory, and fail while the capacity of \a net is locked.
@@ -372,6 +373,23 @@ __NEUZ_EXPORT bool nzNetUnsetRLS(nzNet *net, nzGanglion *g);
  * nzNetSetDropout() returns the true value if it succeeds, or the false value otherwise.
  */
 __NEUZ_EXPORT bool nzNetSetDropout(nzNet *net, nzGanglion *g, double p, int unit);
+
+/*! \brief bias of a ganglion.
+ *
+ * nzNetSetBias() gives a bias to a ganglion \a g of a network \a net if \a bias is true, or removes it
+ * otherwise. A bias of a ganglion is a nerve from the constant ganglion of the output 1, whose synapse
+ * has the shape (neurons of \a g, 1) and is initialized to zero. It adds the same value to all spatial
+ * positions of a neuron, namely, a bias of a channel of a convolution layer. Only a normal ganglion can
+ * have a bias, which it has by default.
+ * nzGanglionBias() returns the synapse of the bias of \a g, through which its value and the rate scale
+ * are accessed.
+ * nzNetSetBias() allocates memory, and fails while the capacity of \a net is locked.
+ * \return
+ * nzNetSetBias() returns the true value if it succeeds, or the false value otherwise.
+ * nzGanglionBias() returns a pointer to the synapse, or the null pointer if \a g has no bias.
+ */
+__NEUZ_EXPORT bool nzNetSetBias(nzNet *net, nzGanglion *g, bool bias);
+__NEUZ_EXPORT nzSynapse *nzGanglionBias(const nzGanglion *g);
 #define nzNetEnableDropout(net)  ( (net)->trainer.dropout = true )
 #define nzNetDisableDropout(net) ( (net)->trainer.dropout = false )
 
@@ -382,6 +400,9 @@ __NEUZ_EXPORT bool nzNetSetDropout(nzNet *net, nzGanglion *g, double p, int unit
  * (the null pointer for no name) is created and initialized by random numbers (by nzSynapseInitHe() if
  * the output function of \a dst is relu or leakyrelu, or nzSynapseInitGlorot() otherwise). Otherwise,
  * \a syn is shared, which is transposed if \a transpose is true.
+ * A dense nerve from a ganglion without spatial axes to a ganglion with spatial axes adds the same
+ * values at all spatial positions of \a dst (broadcast).
+ * \a src cannot be the constant ganglion for biases; use nzNetSetBias() instead.
  * nzNetConnectGangliaConv() adds a convolution nerve with kernel sizes \a ksize, strides \a stride and
  * zero paddings \a pad (all are arrays of the number of spatial axes; the null pointers for 1 and 0).
  * The spatial shape of \a dst has to be that of the result of the convolution.
@@ -399,7 +420,8 @@ __NEUZ_EXPORT nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGa
  *
  * nzNetDeleteNerve() deletes a nerve \a nerve from a network \a net. The synapse of \a nerve is also
  * deleted if no other nerve refers it.
- * nzNetDeleteGanglion() deletes a ganglion \a g from \a net, which must not be connected by any nerve.
+ * nzNetDeleteGanglion() deletes a ganglion \a g from \a net, which must not be connected by any nerve
+ * except its bias. The bias is deleted together.
  * They fail while the capacity of \a net is locked.
  * \return
  * They return the true value if they succeed, or the false value otherwise.
@@ -597,6 +619,7 @@ __NEUZ_EXPORT bool nzNetGradCheck(nzNet *net, int step, void (* set)(nzNet*, int
 #define ZTK_KEY_NEUZ_GANGLION_FUNC       "func"
 #define ZTK_KEY_NEUZ_GANGLION_DYN        "dyn"
 #define ZTK_KEY_NEUZ_GANGLION_LOSS       "loss"
+#define ZTK_KEY_NEUZ_GANGLION_BIAS       "bias"
 #define ZTK_KEY_NEUZ_GANGLION_DROPOUT    "dropout"
 #define ZTK_KEY_NEUZ_GANGLION_CAPACITY   "capacity"
 #define ZTK_KEY_NEUZ_GANGLION_ID         "id"
@@ -630,6 +653,9 @@ __NEUZ_EXPORT bool nzNetGradCheck(nzNet *net, int step, void (* set)(nzNet*, int
  * network; it is read first, and then the other tags override it: keys of a ganglion, a synapse or a
  * nerve of the same name (a nerve without a name is identified by the source, the destination and the
  * delay) replace the values, and the others are added. Nothing can be deleted by overriding.
+ * A normal ganglion has a bias unless the key "bias" of [neuz::ganglion] is false. The key can also give
+ * the name of the synapse of the bias, as "bias: true name". [neuz::nerve] cannot have the constant
+ * ganglion for biases as the source.
  *
  * nzNetFromZTK() creates a network from a ZTK format processor \a ztk. \a dir is the directory of
  * the ZTK file, which is used for a relative path of a binary file (the null pointer for the current

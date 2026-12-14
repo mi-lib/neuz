@@ -18,7 +18,7 @@ int main(int argc, char *argv[])
   zTensorElem2NC( w, 0, 0 ) = zTensorElem2NC( w, 1, 1 ) = 0;
   zTensorElem2NC( w, 0, 1 ) = zTensorElem2NC( w, 1, 0 ) = -2.0;
   /* tonic input */
-  w = nzSynapseW( nzNetConnectGanglia( net, nzNetBias(net), cpg, 0, NULL, false, NULL, "tonic" )->syn );
+  w = nzSynapseW( nzGanglionBias( cpg ) );
   zTensorElem2NC( w, 0, 0 ) = zTensorElem2NC( w, 1, 0 ) = 1.0;
   nzNetRefresh( net );
   zTensorElem2NC( nzGanglionX(cpg), 0, 0 ) = 0.1; /* break the symmetry */

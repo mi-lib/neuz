@@ -504,7 +504,7 @@ bool _nzNerveWeightShape(const nzNerve *nerve, int *rank, int shape[], int capac
     *rank = nsp + 2;
     return true;
   }
-  if( _nzGanglionSpatialIsEqual( src, dst ) ){
+  if( _nzGanglionSpatialIsEqual( src, dst ) || src->z->rank == 1 ){ /* the latter broadcasts to dst */
     *rank = 2;
     if( nerve->transpose ){
       zSwap( int, shape[0], shape[1] );
@@ -539,6 +539,10 @@ void _nzNerveInitWeight(nzNerve *nerve)
 {
   int fan_out, i;
 
+  if( _nzNerveIsBias( nerve ) ){ /* biases are initialized to zero */
+    zTensorZero( nerve->syn->w );
+    return;
+  }
   fan_out = nzGanglionNeuronNum( nerve->dst );
   if( nerve->type == NZ_NERVE_CONV )
     for( i=2; i<nerve->syn->w->rank; i++ ) fan_out *= zTensorShape( nerve->syn->w, i );
@@ -652,7 +656,7 @@ nzGanglion *nzNetAddGanglion(nzNet *net, const char *name, int n, int spatial_nu
   nzGanglion *g;
 
   if( !( g = _nzNetAddGanglion( net, name, NZ_GANGLION_NORMAL, n, spatial_num, spatial, func ) ) ) return NULL;
-  if( !_nzNetPrepare( net ) ){
+  if( !_nzNetAddBias( net, g, NULL ) || !_nzNetPrepare( net ) ){
     nzNetDeleteGanglion( net, g );
     return NULL;
   }
@@ -731,6 +735,49 @@ bool nzNetUnsetRLS(nzNet *net, nzGanglion *g)
     zFree( g->rls );
   }
   return _nzNetPrepare( net );
+}
+
+/* the nerve of the bias of a ganglion. */
+nzNerve *_nzGanglionBiasNerve(const nzGanglion *g)
+{
+  int i;
+
+  for( i=0; i<g->_in_num; i++ )
+    if( _nzNerveIsBias( g->_in[i] ) ) return g->_in[i];
+  return NULL;
+}
+
+/* the synapse of the bias of a ganglion. */
+nzSynapse *nzGanglionBias(const nzGanglion *g)
+{
+  nzNerve *nerve;
+
+  return ( nerve = _nzGanglionBiasNerve( g ) ) ? nerve->syn : NULL;
+}
+
+/* add the bias to a ganglion without preparing the network. */
+nzNerve *_nzNetAddBias(nzNet *net, nzGanglion *g, const char *synname)
+{
+  nzNerve *nerve;
+
+  if( ( nerve = _nzGanglionBiasNerve( g ) ) ) return nerve;
+  return _nzNetConnectGanglia( net, NZ_NERVE_DENSE, _nzNetBias(net), g, 0, NULL, NULL, NULL, NULL, false, NULL, synname );
+}
+
+/* give or remove the bias of a ganglion. */
+bool nzNetSetBias(nzNet *net, nzGanglion *g, bool bias)
+{
+  nzNerve *nerve;
+
+  if( ( nerve = _nzGanglionBiasNerve( g ) ) )
+    return bias ? true : nzNetDeleteNerve( net, nerve );
+  if( !bias ) return true;
+  if( !( nerve = _nzNetAddBias( net, g, NULL ) ) ) return false;
+  if( !_nzNetPrepare( net ) ){
+    nzNetDeleteNerve( net, nerve );
+    return false;
+  }
+  return true;
 }
 
 /* set dropout of a ganglion. */
@@ -891,6 +938,10 @@ nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dst, int d
 {
   nzNerve *nerve;
 
+  if( src->type == NZ_GANGLION_CONST ){
+    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dst) );
+    return NULL;
+  }
   if( !( nerve = _nzNetConnectGanglia( net, NZ_NERVE_DENSE, src, dst, delay, NULL, NULL, NULL, syn, transpose, name, synname ) ) ) return NULL;
   if( !_nzNetPrepare( net ) ){
     nzNetDeleteNerve( net, nerve );
@@ -904,6 +955,10 @@ nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dst, i
 {
   nzNerve *nerve;
 
+  if( src->type == NZ_GANGLION_CONST ){
+    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dst) );
+    return NULL;
+  }
   if( !( nerve = _nzNetConnectGanglia( net, NZ_NERVE_CONV, src, dst, delay, ksize, stride, pad, syn, false, name, synname ) ) ) return NULL;
   if( !_nzNetPrepare( net ) ){
     nzNetDeleteNerve( net, nerve );
@@ -932,18 +987,20 @@ bool nzNetDeleteNerve(nzNet *net, nzNerve *nerve)
 /* delete a ganglion. */
 bool nzNetDeleteGanglion(nzNet *net, nzGanglion *g)
 {
+  nzNerve *nerve;
   int i;
 
   if( _nzNetIsLocked( net, "deleting a ganglion" ) ) return false;
-  for( i=0; i<net->nerve_num; i++ )
-    if( net->nerve[i]->src == g || net->nerve[i]->dst == g ){
-      ZRUNERROR( NZ_ERR_GANGLION_IN_USE, zName(g) );
-      return false;
-    }
   if( g->type == NZ_GANGLION_CONST ){
     ZRUNERROR( NZ_ERR_RESERVED_NAME, zName(g) );
     return false;
   }
+  for( i=0; i<net->nerve_num; i++ )
+    if( ( net->nerve[i]->src == g || net->nerve[i]->dst == g ) && !_nzNerveIsBias( net->nerve[i] ) ){
+      ZRUNERROR( NZ_ERR_GANGLION_IN_USE, zName(g) );
+      return false;
+    }
+  if( ( nerve = _nzGanglionBiasNerve( g ) ) && !nzNetDeleteNerve( net, nerve ) ) return false;
   _nzPtrArrayRemove( (void **)net->ganglion, &net->ganglion_num, g );
   _nzGanglionFree( g );
   return _nzNetPrepare( net );
