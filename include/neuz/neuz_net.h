@@ -123,6 +123,9 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
   zTensor _mask;     /* mask of dropout */
   zTensorRing _mh;   /* history of masks of dropout in a window of BPTT */
   zTensor _y0;       /* outputs before dropout (workspace) */
+  int _mark;         /* mark for structural change */
+  zTensor _funcgrad; /* sum of the derivatives of the output function (the null pointer if not used) */
+  int _funcgrad_count; /* number of the accumulated derivatives */
 #ifdef __cplusplus
   int neuronNum() const;
   int neuronCapacity() const;
@@ -138,12 +141,18 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
   bool setY(const zVec v);
   bool getY(zVec v) const;
   bool setTarget(const zVec v);
+  double yElem(int i) const;
+  void setYElem(int i, double val);
+  double targetElem(int i) const;
+  void setTargetElem(int i, double val);
   void initState();
   zTensor gradY(zTensor view, int shape[], int stride[]) const;
   bool disableNeuron(int id);
   bool enableNeuron(int id);
   void renumber(int *map);
   nzSynapse *bias() const;
+  void resetFuncGrad();
+  bool getFuncGrad(zVec v) const;
 #endif /* __cplusplus */
 };
 
@@ -166,6 +175,19 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
 #define nzGanglionDropout(g)    (g)->dropout
 #define nzGanglionDropoutUnit(g) (g)->dropout_unit
 #define nzGanglionIsSource(g)   ( (g)->type != NZ_GANGLION_NORMAL )
+
+/*! \brief access an element of the outputs or the targets of a ganglion of rank 1.
+ *
+ * nzGanglionYElem() and nzGanglionTargetElem() are the output and the target of the neuron at \a i of a
+ * ganglion \a g, respectively. nzGanglionSetYElem() and nzGanglionSetTargetElem() set them for \a val.
+ * They are only for a ganglion without spatial axes (e.g. not for an input of an image), where \a i is
+ * the position of a neuron (not the ID). The targets exist only for a ganglion with a loss. The range of
+ * \a i is not checked.
+ */
+#define nzGanglionYElem(g,i)              zTensorElem1NC( (g)->y, i )
+#define nzGanglionSetYElem(g,i,val)       ( nzGanglionYElem(g,i) = (val) )
+#define nzGanglionTargetElem(g,i)         zTensorElem1NC( (g)->target, i )
+#define nzGanglionSetTargetElem(g,i,val)  ( nzGanglionTargetElem(g,i) = (val) )
 
 /*! \brief ID of a neuron at a position, and position of a neuron of an ID.
  *
@@ -193,7 +215,7 @@ __NEUZ_EXPORT bool nzGanglionSetTarget(nzGanglion *g, const zVec v);
 /*! \brief the gradient of the loss with respect to the outputs of a ganglion.
  *
  * nzGanglionGradY() returns the gradient of the loss with respect to the outputs of a ganglion \a g at
- * the latest time computed by nzNetBackward() or nzNetTrain(), as a view \a view with the arrays
+ * the latest time computed by nzNetAccumGrad() or nzNetTrain(), as a view \a view with the arrays
  * \a shape and \a stride prepared by the user (of the rank of \a g).
  * For an input ganglion, it is the vector-Jacobian product of the network, which can be given to
  * another network as the error signal of a linear loss.
@@ -244,6 +266,10 @@ inline bool nzGanglion::neuronIsDisabled(int pos) const { return nzGanglionNeuro
 inline bool nzGanglion::setY(const zVec v){ return nzGanglionSetY( this, v ); }
 inline bool nzGanglion::getY(zVec v) const { return nzGanglionGetY( this, v ); }
 inline bool nzGanglion::setTarget(const zVec v){ return nzGanglionSetTarget( this, v ); }
+inline double nzGanglion::yElem(int i) const { return nzGanglionYElem( this, i ); }
+inline void nzGanglion::setYElem(int i, double val){ nzGanglionSetYElem( this, i, val ); }
+inline double nzGanglion::targetElem(int i) const { return nzGanglionTargetElem( this, i ); }
+inline void nzGanglion::setTargetElem(int i, double val){ nzGanglionSetTargetElem( this, i, val ); }
 inline void nzGanglion::initState(){ nzGanglionInitState( this ); }
 inline zTensor nzGanglion::gradY(zTensor view, int shape[], int stride[]) const { return nzGanglionGradY( this, view, shape, stride ); }
 inline bool nzGanglion::disableNeuron(int id){ return nzGanglionDisableNeuron( this, id ); }
@@ -383,7 +409,7 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   void refresh();
   void update();
   double loss() const;
-  double backward();
+  double accumGrad();
   bool trainOnce();
   void clearGrad();
   void trainRLS();
@@ -395,6 +421,10 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   int addNeuron(nzGanglion *g);
   int insertNeuron(nzGanglion *g, int pos);
   bool deleteNeuron(nzGanglion *g, int id);
+  int divideNeuron(nzGanglion *g, int id);
+  bool enableFuncGrad(nzGanglion *g);
+  void disableFuncGrad(nzGanglion *g);
+  int chooseMother(const nzGanglion *g) const;
   bool reserve(nzGanglion *g, int capacity);
   bool shrink(nzGanglion *g);
   bool check() const;
@@ -597,14 +627,15 @@ __NEUZ_EXPORT void nzNetUpdate(nzNet *net);
 /*! \brief learning of a network.
  *
  * nzNetLoss() returns the sum of the losses of all ganglia with losses at the current time.
- * nzNetBackward() computes the gradient of the current loss with respect to the weights by truncated
+ * nzNetAccumGrad() computes the gradient of the current loss with respect to the weights by truncated
  * BPTT, and accumulates it.
  * nzNetTrainOnce() updates the weights once by the optimizer with the accumulated gradient, and clears it.
- * nzNetClearGrad() clears the accumulated gradient.
+ * nzNetClearGrad() clears the accumulated gradient, which is needed only to discard it without
+ * updating the weights.
  * nzNetTrainRLS() updates the weights of the nerves entering ganglia with RLS learners.
- * nzNetTrain() trains a network for a time step of online learning: it calls nzNetBackward() and
+ * nzNetTrain() trains a network for a time step of online learning: it calls nzNetAccumGrad() and
  * nzNetTrainRLS(), and nzNetTrainOnce() every k calls, where k is the interval of weight updates of
- * BPTT. Call it after nzNetUpdate() and setting the targets. For batch learning, call nzNetBackward()
+ * BPTT. Call it after nzNetUpdate() and setting the targets. For batch learning, call nzNetAccumGrad()
  * for samples and nzNetTrainOnce() after them.
  * With the optimizer NZ_TRAIN_ARMIJO, nzNetTrainOnce() judges the step tried at the previous call by
  * the mean loss of the current batch. If Armijo's condition holds, it accepts the step and tries a new
@@ -614,13 +645,13 @@ __NEUZ_EXPORT void nzNetUpdate(nzNet *net);
  * used for online learning by nzNetTrain(), which is an error.
  * None of them allocates memory.
  * \return
- * nzNetLoss(), nzNetBackward() and nzNetTrain() return the loss at the current time.
+ * nzNetLoss(), nzNetAccumGrad() and nzNetTrain() return the loss at the current time.
  * nzNetTrainOnce() returns the false value if the step is given up after it has been shrunk
  * NZ_TRAIN_ARMIJO_SHRINK_MAX times, where the weights are restored; it suggests that the learning rate
  * is too large. Otherwise, it returns the true value.
  */
 __NEUZ_EXPORT double nzNetLoss(const nzNet *net);
-__NEUZ_EXPORT double nzNetBackward(nzNet *net);
+__NEUZ_EXPORT double nzNetAccumGrad(nzNet *net);
 __NEUZ_EXPORT bool nzNetTrainOnce(nzNet *net);
 __NEUZ_EXPORT void nzNetClearGrad(nzNet *net);
 __NEUZ_EXPORT void nzNetTrainRLS(nzNet *net);
@@ -658,7 +689,7 @@ __NEUZ_EXPORT zMat nzNetJacobian(nzNet *net, const nzGanglion *in, const nzGangl
 #define nzNetLockCapacity(net)   ( (net)->_locked = true )
 #define nzNetUnlockCapacity(net) ( (net)->_locked = false )
 
-/*! \brief insert and delete neurons.
+/*! \brief insert, delete and divide neurons.
  *
  * nzNetGanglionAddNeuron() adds a neuron to the end of a ganglion \a g of a network \a net, and
  * nzNetGanglionInsertNeuron() inserts a neuron at \a pos. The weights from the sources to the new neuron
@@ -668,15 +699,62 @@ __NEUZ_EXPORT zMat nzNetJacobian(nzNet *net, const nzGanglion *in, const nzGangl
  * extended by the initial value.
  * nzNetGanglionDeleteNeuron() deletes the neuron of ID \a id from \a g. The inverse correlation matrix of
  * an RLS learner is shrunk by the Schur complement, which is exact.
+ * nzNetGanglionDivideNeuron() divides the neuron of ID \a id of \a g into two, as
+ *  T. Chen, I. Goodfellow and J. Shlens, Net2Net: Accelerating learning via knowledge transfer,
+ *  International Conference on Learning Representations (ICLR), 2016.
+ * The new neuron is inserted next to the original one, and copies its incoming weights and states. Each
+ * outgoing weight is divided into the two neurons by a random ratio r and 1-r, where |r-1/2| is in
+ * [NZ_DIVIDE_RATIO_DEV_MIN, NZ_DIVIDE_RATIO_DEV_MAX], so that the outputs of the network do not change
+ * and the two neurons learn differently. The states of the optimizer of the new neuron are zero. Neurons
+ * of input ganglia, ganglia with losses and disabled neurons cannot be divided.
+ * If a synapse connected to \a g is shared by nerves of other ganglia, the neurons at the same position
+ * of those ganglia are inserted, deleted and divided together. A synapse shared by a nerve and a
+ * transposed nerve that make it both incoming and outgoing weights of neurons to be divided prevents the
+ * division.
  * If the capacity is not enough, they increase it, which fails while the capacity of \a net is locked.
  * All capacities are checked before any change, so that \a net is not changed if they fail.
  * \return
- * nzNetGanglionAddNeuron() and nzNetGanglionInsertNeuron() return the ID of the new neuron, or -1 if they
- * fail. The others return the true value if they succeed, or the false value otherwise.
+ * nzNetGanglionAddNeuron(), nzNetGanglionInsertNeuron() and nzNetGanglionDivideNeuron() return the ID of
+ * the new neuron of \a g, or -1 if they fail. nzNetGanglionDeleteNeuron() returns the true value if it
+ * succeeds, or the false value otherwise.
  */
 __NEUZ_EXPORT int nzNetGanglionAddNeuron(nzNet *net, nzGanglion *g);
 __NEUZ_EXPORT int nzNetGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos);
 __NEUZ_EXPORT bool nzNetGanglionDeleteNeuron(nzNet *net, nzGanglion *g, int id);
+__NEUZ_EXPORT int nzNetGanglionDivideNeuron(nzNet *net, nzGanglion *g, int id);
+
+#define NZ_DIVIDE_RATIO_DEV_MIN 0.125
+#define NZ_DIVIDE_RATIO_DEV_MAX 0.25
+
+/*! \brief derivatives of the output functions of neurons and the choice of a neuron to be divided.
+ *
+ * nzNetGanglionEnableFuncGrad() makes a ganglion \a g of a network \a net accumulate the derivative of
+ * the output function of each neuron, averaged over the spatial positions, at every nzNetAccumGrad(),
+ * namely, during learning. The derivative is evaluated at the input of the output function (the internal
+ * state for a ganglion with dynamics). A small derivative means that the neuron is saturated and learns
+ * slowly. If the statistics have been already enabled, they are reset. nzNetGanglionEnableFuncGrad()
+ * allocates memory, and fails while the capacity of \a net is locked, for an input ganglion and for an
+ * output function that is not elementwise (softmax). nzNetGanglionDisableFuncGrad() disables it.
+ * nzGanglionResetFuncGrad() resets the statistics of \a g.
+ * nzGanglionGetFuncGrad() puts the mean of the derivatives of the neurons of \a g into a vector \a v,
+ * whose size has to be the number of neurons. \a v is zero if no derivative has been accumulated.
+ * The statistics follow insertion, deletion and division of neurons; a new neuron inserted has no
+ * accumulated derivative, and a new neuron divided has the same with the original one. They are neither
+ * saved in files nor copied by nzNetClone().
+ * nzNetGanglionChooseMother() chooses a neuron of \a g to be divided by nzNetGanglionDivideNeuron(),
+ * which maximizes the product of the L2 norm of the outgoing weights and the mean derivative, namely, a
+ * neuron that contributes much to the outputs and is not saturated. Disabled neurons are not chosen.
+ * \return
+ * nzNetGanglionEnableFuncGrad() and nzGanglionGetFuncGrad() return the true value if they succeed, or
+ * the false value otherwise.
+ * nzNetGanglionChooseMother() returns the ID of the chosen neuron, or -1 if the statistics are not
+ * enabled, no derivative has been accumulated, or all neurons are disabled.
+ */
+__NEUZ_EXPORT bool nzNetGanglionEnableFuncGrad(nzNet *net, nzGanglion *g);
+__NEUZ_EXPORT void nzNetGanglionDisableFuncGrad(nzNet *net, nzGanglion *g);
+__NEUZ_EXPORT void nzGanglionResetFuncGrad(nzGanglion *g);
+__NEUZ_EXPORT bool nzGanglionGetFuncGrad(const nzGanglion *g, zVec v);
+__NEUZ_EXPORT int nzNetGanglionChooseMother(const nzNet *net, const nzGanglion *g);
 
 /*! \brief reserve and shrink the capacity of a ganglion.
  *
@@ -868,7 +946,7 @@ inline bool nzNet::setTrainType(int type){ return nzNetSetTrainType( this, type 
 inline void nzNet::refresh(){ nzNetRefresh( this ); }
 inline void nzNet::update(){ nzNetUpdate( this ); }
 inline double nzNet::loss() const { return nzNetLoss( this ); }
-inline double nzNet::backward(){ return nzNetBackward( this ); }
+inline double nzNet::accumGrad(){ return nzNetAccumGrad( this ); }
 inline bool nzNet::trainOnce(){ return nzNetTrainOnce( this ); }
 inline void nzNet::clearGrad(){ nzNetClearGrad( this ); }
 inline void nzNet::trainRLS(){ nzNetTrainRLS( this ); }
@@ -880,6 +958,12 @@ inline void nzNet::unlockCapacity(){ nzNetUnlockCapacity( this ); }
 inline int nzNet::addNeuron(nzGanglion *g){ return nzNetGanglionAddNeuron( this, g ); }
 inline int nzNet::insertNeuron(nzGanglion *g, int pos){ return nzNetGanglionInsertNeuron( this, g, pos ); }
 inline bool nzNet::deleteNeuron(nzGanglion *g, int id){ return nzNetGanglionDeleteNeuron( this, g, id ); }
+inline int nzNet::divideNeuron(nzGanglion *g, int id){ return nzNetGanglionDivideNeuron( this, g, id ); }
+inline bool nzNet::enableFuncGrad(nzGanglion *g){ return nzNetGanglionEnableFuncGrad( this, g ); }
+inline void nzNet::disableFuncGrad(nzGanglion *g){ nzNetGanglionDisableFuncGrad( this, g ); }
+inline int nzNet::chooseMother(const nzGanglion *g) const { return nzNetGanglionChooseMother( this, g ); }
+inline void nzGanglion::resetFuncGrad(){ nzGanglionResetFuncGrad( this ); }
+inline bool nzGanglion::getFuncGrad(zVec v) const { return nzGanglionGetFuncGrad( this, v ); }
 inline bool nzNet::reserve(nzGanglion *g, int capacity){ return nzNetGanglionReserve( this, g, capacity ); }
 inline bool nzNet::shrink(nzGanglion *g){ return nzNetGanglionShrink( this, g ); }
 inline bool nzNet::check() const { return nzNetCheck( this ); }

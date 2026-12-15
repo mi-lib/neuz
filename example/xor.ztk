@@ -1,7 +1,3 @@
-% a network to learn XOR, described only in ASCII.
-% nerves without synapses get new synapses initialized by random numbers.
-% every normal ganglion has a bias by default, which is initialized to zero.
-
 [neuz::net]
 name: xor
 traintype: armijo
@@ -13,9 +9,9 @@ type: input
 size: 2
 
 [neuz::ganglion]
-name: h
+name: hidden
 size: 8
-func: tanh
+func: sigmoid
 
 [neuz::ganglion]
 name: out
@@ -25,9 +21,8 @@ loss: squared
 
 [neuz::nerve]
 from: in
-to: h
+to: hidden
 
 [neuz::nerve]
-from: h
+from: hidden
 to: out
-

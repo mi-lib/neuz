@@ -210,6 +210,7 @@ static void _nzGanglionFree(nzGanglion *g)
   zTensorFree( g->_mask );
   zTensorRingFree( &g->_mh );
   zTensorFree( g->_y0 );
+  zTensorFree( g->_funcgrad );
   zFree( g->_sp_off );
   zFree( g->_in );
   zFree( g );
@@ -770,6 +771,62 @@ bool nzNetSetBias(nzNet *net, nzGanglion *g, bool bias)
     nzNetDeleteNerve( net, nerve );
     return false;
   }
+  return true;
+}
+
+/* enable the statistics of the derivatives of the output function of a ganglion. */
+bool nzNetGanglionEnableFuncGrad(nzNet *net, nzGanglion *g)
+{
+  int shape, capacity;
+
+  if( g->type != NZ_GANGLION_NORMAL ){
+    ZRUNERROR( NZ_ERR_FUNCGRAD_SOURCE, zName(g) );
+    return false;
+  }
+  if( g->func.com == &nz_func_softmax ){
+    ZRUNERROR( NZ_ERR_FUNCGRAD_FUNC, nzFuncTypeStr( &g->func ), zName(g) );
+    return false;
+  }
+  if( !g->_funcgrad ){
+    if( _nzNetIsLocked( net, "enabling derivatives of the output function" ) ) return false;
+    shape = nzGanglionNeuronNum( g );
+    capacity = nzGanglionNeuronCapacity( g );
+    if( !( g->_funcgrad = zTensorAllocCapacity( 1, &shape, &capacity ) ) ) return false;
+  }
+  nzGanglionResetFuncGrad( g );
+  return true;
+}
+
+/* disable the statistics of the derivatives of the output function of a ganglion. */
+void nzNetGanglionDisableFuncGrad(nzNet *net, nzGanglion *g)
+{
+  zTensorFree( g->_funcgrad );
+  g->_funcgrad = NULL;
+  g->_funcgrad_count = 0;
+}
+
+/* reset the statistics of the derivatives of the output function of a ganglion. */
+void nzGanglionResetFuncGrad(nzGanglion *g)
+{
+  if( g->_funcgrad ) zTensorZero( g->_funcgrad );
+  g->_funcgrad_count = 0;
+}
+
+/* the mean of the derivatives of the output function of neurons of a ganglion. */
+bool nzGanglionGetFuncGrad(const nzGanglion *g, zVec v)
+{
+  int i;
+
+  if( !g->_funcgrad ){
+    ZRUNERROR( NZ_ERR_FUNCGRAD_NONE, zName(g) );
+    return false;
+  }
+  if( zVecSizeNC(v) != nzGanglionNeuronNum(g) ){
+    ZRUNERROR( NZ_ERR_INVALID_SIZE, zVecSizeNC(v) );
+    return false;
+  }
+  for( i=0; i<zVecSizeNC(v); i++ )
+    zVecSetElemNC( v, i, g->_funcgrad_count > 0 ? zTensorElem1NC( g->_funcgrad, i ) / g->_funcgrad_count : 0 );
   return true;
 }
 

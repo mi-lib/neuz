@@ -108,6 +108,7 @@ static bool _nzGanglionReserveTensors(nzGanglion *g, int capacity)
          ( !g->_mask || zTensorReserve( g->_mask, 0, capacity ) ) &&
          ( !g->_y0 || zTensorReserve( g->_y0, 0, capacity ) ) &&
          ( !g->_mh.data || zTensorRingReserve( &g->_mh, 0, capacity ) ) &&
+         ( !g->_funcgrad || zTensorReserve( g->_funcgrad, 0, capacity ) ) &&
          _nzIndexReserve( g->id, capacity ) &&
          _nzIndexReserve( g->disabled, capacity );
 }
@@ -168,7 +169,7 @@ bool nzNetGanglionShrink(nzNet *net, nzGanglion *g)
       ( g->_yh.data && !zTensorRingShrink( &g->_yh ) ) || ( g->_zh.data && !zTensorRingShrink( &g->_zh ) ) ||
       ( g->_gyh.data && !zTensorRingShrink( &g->_gyh ) ) || ( g->_xh.data && !zTensorRingShrink( &g->_xh ) ) ||
       ( g->_mask && !zTensorShrink( g->_mask ) ) || ( g->_y0 && !zTensorShrink( g->_y0 ) ) ||
-      ( g->_mh.data && !zTensorRingShrink( &g->_mh ) ) )
+      ( g->_mh.data && !zTensorRingShrink( &g->_mh ) ) || ( g->_funcgrad && !zTensorShrink( g->_funcgrad ) ) )
     return false;
   _nzIndexShrink( g->id );
   _nzIndexShrink( g->disabled );
@@ -275,61 +276,56 @@ static void _nzNerveInitRow(nzNerve *nerve, int pos)
   }
 }
 
-/* insert a neuron to a ganglion. */
-int nzNetGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos)
+/* mark the ganglia whose neurons are coupled with those of a ganglion through shared synapses. */
+static void _nzNetMarkCoupledGanglia(nzNet *net, nzGanglion *g)
 {
   nzNerve *nerve;
-  nzGanglion *h;
-  zTensor t;
-  int i, k, off, shift, d, n, a;
+  int i;
+  bool changed;
+
+  for( i=0; i<net->ganglion_num; i++ ) net->ganglion[i]->_mark = 0;
+  g->_mark = 1;
+  do{
+    for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
+    for( i=0; i<net->nerve_num; i++ ){
+      nerve = net->nerve[i];
+      if( nerve->dst->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,true);
+      if( nerve->src->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,false);
+    }
+    for( changed=false, i=0; i<net->nerve_num; i++ ){
+      nerve = net->nerve[i];
+      if( !nerve->dst->_mark && ( nerve->syn->_mark & ( 1 << _nzNerveAxis(nerve,true) ) ) ){
+        nerve->dst->_mark = 1;
+        changed = true;
+      }
+      if( !nerve->src->_mark && ( nerve->syn->_mark & ( 1 << _nzNerveAxis(nerve,false) ) ) ){
+        nerve->src->_mark = 1;
+        changed = true;
+      }
+    }
+  } while( changed );
+}
+
+/* check if no marked ganglion is the constant ganglion. */
+static bool _nzNetCoupledGangliaAreValid(const nzNet *net)
+{
+  int i;
+
+  for( i=0; i<net->ganglion_num; i++ )
+    if( net->ganglion[i]->_mark && net->ganglion[i]->type == NZ_GANGLION_CONST ){
+      ZRUNERROR( NZ_ERR_RESERVED_NAME, zName(net->ganglion[i]) );
+      return false;
+    }
+  return true;
+}
+
+/* insert a neuron to the tensors of a ganglion, and return its ID. */
+static int _nzGanglionInsertTensors(nzGanglion *g, int pos)
+{
+  int i, k, n;
   double x0[NZ_DYN_STATE_MAX];
 
   n = nzGanglionNeuronNum( g );
-  if( g->type == NZ_GANGLION_CONST ){
-    ZRUNERROR( NZ_ERR_RESERVED_NAME, zName(g) );
-    return -1;
-  }
-  if( pos < 0 || pos > n ){
-    ZRUNERROR( NZ_ERR_NEURON_NOT_FOUND, pos, zName(g) );
-    return -1;
-  }
-  if( !_nzGanglionPrepareInsert( net, g ) ) return -1;
-  /* RLS learners that take the ganglion as a source (before the size of the ganglion changes) */
-  for( i=0; i<net->ganglion_num; i++ ){
-    if( !( h = net->ganglion[i] )->rls ) continue;
-    for( shift=0, k=0; k<h->_in_num; k++ ){
-      nerve = h->_in[k];
-      if( nerve->src != g || ( off = _nzRLSOffset( h, nerve ) ) < 0 ) continue;
-      d = off + shift + pos;
-      zTensorInsert( h->rls->P, 0, d, 1, 0 );
-      zTensorInsert( h->rls->P, 1, d, 1, 0 );
-      zTensorElem2NC( h->rls->P, d, d ) = 1.0 / h->rls->delta;
-      zTensorInsert( h->rls->_phi, 0, d, 1, 0 );
-      zTensorInsert( h->rls->_pphi, 0, d, 1, 0 );
-      shift++;
-    }
-  }
-  /* synapses; a shared synapse is extended only once along each axis (bits 0 and 1 of the mark), and the
-   * weights along an axis that is also a source axis of the ganglion (bits 2 and 3) are kept zero */
-  for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
-  for( i=0; i<net->nerve_num; i++ )
-    if( net->nerve[i]->src == g ) net->nerve[i]->syn->_mark |= 4 << _nzNerveAxis(net->nerve[i],false);
-  for( i=0; i<net->nerve_num; i++ ){
-    nerve = net->nerve[i];
-    if( nerve->dst == g && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
-      _nzSynapseForEachTensor( nerve->syn, t, zTensorInsert( t, a, pos, 1, 0 ) );
-      if( !( nerve->syn->_mark & ( 4 << a ) ) ) _nzNerveInitRow( nerve, pos );
-      nerve->syn->_mark |= 1 << a;
-    }
-  }
-  for( i=0; i<net->nerve_num; i++ ){
-    nerve = net->nerve[i];
-    if( nerve->src == g && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,false) ) ) ) ){
-      _nzSynapseForEachTensor( nerve->syn, t, zTensorInsert( t, a, pos, 1, 0 ) );
-      nerve->syn->_mark |= 1 << a;
-    }
-  }
-  /* tensors of the ganglion */
   zTensorInsert( g->z, 0, pos, 1, 0 );
   zTensorInsert( g->y, 0, pos, 1, 0 );
   zTensorInsert( g->_gz, 0, pos, 1, 0 );
@@ -354,14 +350,79 @@ int nzNetGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos)
     zTensorInsert( g->_y0, 0, pos, 1, 0 );
     zTensorRingInsert( &g->_mh, 0, pos, 1, 1 );
   }
+  if( g->_funcgrad ) zTensorInsert( g->_funcgrad, 0, pos, 1, 0 );
   memmove( zIndexBufNC(g->id)+pos+1, zIndexBufNC(g->id)+pos, sizeof(int)*(n-pos) );
   memmove( zIndexBufNC(g->disabled)+pos+1, zIndexBufNC(g->disabled)+pos, sizeof(int)*(n-pos) );
   zIndexIncSize( g->id );
   zIndexIncSize( g->disabled );
   zIndexSetElemNC( g->id, pos, g->id_next );
   zIndexSetElemNC( g->disabled, pos, 0 );
-  if( !nzNetCheck( net ) ) return -1;
   return g->id_next++;
+}
+
+/* insert a neuron to a ganglion and the ganglia coupled with it through shared synapses. */
+int nzNetGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos)
+{
+  nzNerve *nerve;
+  nzGanglion *h;
+  zTensor t;
+  int i, k, off, shift, d, a, id = -1;
+
+  if( g->type == NZ_GANGLION_CONST ){
+    ZRUNERROR( NZ_ERR_RESERVED_NAME, zName(g) );
+    return -1;
+  }
+  if( pos < 0 || pos > nzGanglionNeuronNum( g ) ){
+    ZRUNERROR( NZ_ERR_NEURON_NOT_FOUND, pos, zName(g) );
+    return -1;
+  }
+  _nzNetMarkCoupledGanglia( net, g );
+  if( !_nzNetCoupledGangliaAreValid( net ) ) return -1;
+  for( i=0; i<net->ganglion_num; i++ )
+    if( net->ganglion[i]->_mark && !_nzGanglionPrepareInsert( net, net->ganglion[i] ) ) return -1;
+  /* RLS learners that take the ganglia as sources (before the sizes of the ganglia change) */
+  for( i=0; i<net->ganglion_num; i++ ){
+    if( !( h = net->ganglion[i] )->rls ) continue;
+    for( shift=0, k=0; k<h->_in_num; k++ ){
+      nerve = h->_in[k];
+      if( !nerve->src->_mark || ( off = _nzRLSOffset( h, nerve ) ) < 0 ) continue;
+      d = off + shift + pos;
+      zTensorInsert( h->rls->P, 0, d, 1, 0 );
+      zTensorInsert( h->rls->P, 1, d, 1, 0 );
+      zTensorElem2NC( h->rls->P, d, d ) = 1.0 / h->rls->delta;
+      zTensorInsert( h->rls->_phi, 0, d, 1, 0 );
+      zTensorInsert( h->rls->_pphi, 0, d, 1, 0 );
+      shift++;
+    }
+  }
+  /* synapses; a shared synapse is extended only once along each axis (bits 0 and 1 of the mark), and the
+   * weights along an axis that is also a source axis of the ganglia (bits 2 and 3) are kept zero */
+  for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
+  for( i=0; i<net->nerve_num; i++ )
+    if( net->nerve[i]->src->_mark ) net->nerve[i]->syn->_mark |= 4 << _nzNerveAxis(net->nerve[i],false);
+  for( i=0; i<net->nerve_num; i++ ){
+    nerve = net->nerve[i];
+    if( nerve->dst->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
+      _nzSynapseForEachTensor( nerve->syn, t, zTensorInsert( t, a, pos, 1, 0 ) );
+      if( !( nerve->syn->_mark & ( 4 << a ) ) ) _nzNerveInitRow( nerve, pos );
+      nerve->syn->_mark |= 1 << a;
+    }
+  }
+  for( i=0; i<net->nerve_num; i++ ){
+    nerve = net->nerve[i];
+    if( nerve->src->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,false) ) ) ) ){
+      _nzSynapseForEachTensor( nerve->syn, t, zTensorInsert( t, a, pos, 1, 0 ) );
+      nerve->syn->_mark |= 1 << a;
+    }
+  }
+  /* tensors of the ganglia */
+  for( i=0; i<net->ganglion_num; i++ ){
+    if( !( h = net->ganglion[i] )->_mark ) continue;
+    k = _nzGanglionInsertTensors( h, pos );
+    if( h == g ) id = k;
+  }
+  if( !nzNetCheck( net ) ) return -1;
+  return id;
 }
 
 /* add a neuron to the end of a ganglion. */
@@ -389,45 +450,12 @@ static void _nzRLSDeleteIndex(nzRLS *rls, int d)
   zTensorDelete( rls->_pphi, 0, d, 1 );
 }
 
-/* delete a neuron from a ganglion. */
-bool nzNetGanglionDeleteNeuron(nzNet *net, nzGanglion *g, int id)
+/* delete a neuron from the tensors of a ganglion. */
+static void _nzGanglionDeleteTensors(nzGanglion *g, int pos)
 {
-  nzNerve *nerve;
-  nzGanglion *h;
-  zTensor t;
-  int i, k, pos, off, shift, n, a;
+  int n;
 
-  if( g->type == NZ_GANGLION_CONST ){
-    ZRUNERROR( NZ_ERR_RESERVED_NAME, zName(g) );
-    return false;
-  }
-  if( ( pos = nzGanglionNeuronPos( g, id ) ) < 0 ){
-    ZRUNERROR( NZ_ERR_NEURON_NOT_FOUND, id, zName(g) );
-    return false;
-  }
   n = nzGanglionNeuronNum( g );
-  for( i=0; i<net->ganglion_num; i++ ){
-    if( !( h = net->ganglion[i] )->rls ) continue;
-    for( shift=0, k=0; k<h->_in_num; k++ ){
-      nerve = h->_in[k];
-      if( nerve->src != g || ( off = _nzRLSOffset( h, nerve ) ) < 0 ) continue;
-      _nzRLSDeleteIndex( h->rls, off - shift + pos );
-      shift++;
-    }
-  }
-  for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
-  for( i=0; i<net->nerve_num; i++ ){
-    nerve = net->nerve[i];
-    /* a shared synapse is shrunk only once along each axis */
-    if( nerve->dst == g && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
-      _nzSynapseForEachTensor( nerve->syn, t, zTensorDelete( t, a, pos, 1 ) );
-      nerve->syn->_mark |= 1 << a;
-    }
-    if( nerve->src == g && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,false) ) ) ) ){
-      _nzSynapseForEachTensor( nerve->syn, t, zTensorDelete( t, a, pos, 1 ) );
-      nerve->syn->_mark |= 1 << a;
-    }
-  }
   zTensorDelete( g->z, 0, pos, 1 );
   zTensorDelete( g->y, 0, pos, 1 );
   zTensorDelete( g->_gz, 0, pos, 1 );
@@ -448,11 +476,221 @@ bool nzNetGanglionDeleteNeuron(nzNet *net, nzGanglion *g, int id)
     zTensorDelete( g->_y0, 0, pos, 1 );
     zTensorRingDelete( &g->_mh, 0, pos, 1 );
   }
+  if( g->_funcgrad ) zTensorDelete( g->_funcgrad, 0, pos, 1 );
   memmove( zIndexBufNC(g->id)+pos, zIndexBufNC(g->id)+pos+1, sizeof(int)*(n-pos-1) );
   memmove( zIndexBufNC(g->disabled)+pos, zIndexBufNC(g->disabled)+pos+1, sizeof(int)*(n-pos-1) );
   zIndexDecSize( g->id );
   zIndexDecSize( g->disabled );
+}
+
+/* delete a neuron from a ganglion and the ganglia coupled with it through shared synapses. */
+bool nzNetGanglionDeleteNeuron(nzNet *net, nzGanglion *g, int id)
+{
+  nzNerve *nerve;
+  nzGanglion *h;
+  zTensor t;
+  int i, k, pos, off, shift, a;
+
+  if( g->type == NZ_GANGLION_CONST ){
+    ZRUNERROR( NZ_ERR_RESERVED_NAME, zName(g) );
+    return false;
+  }
+  if( ( pos = nzGanglionNeuronPos( g, id ) ) < 0 ){
+    ZRUNERROR( NZ_ERR_NEURON_NOT_FOUND, id, zName(g) );
+    return false;
+  }
+  _nzNetMarkCoupledGanglia( net, g );
+  if( !_nzNetCoupledGangliaAreValid( net ) ) return false;
+  for( i=0; i<net->ganglion_num; i++ ){
+    if( !( h = net->ganglion[i] )->rls ) continue;
+    for( shift=0, k=0; k<h->_in_num; k++ ){
+      nerve = h->_in[k];
+      if( !nerve->src->_mark || ( off = _nzRLSOffset( h, nerve ) ) < 0 ) continue;
+      _nzRLSDeleteIndex( h->rls, off - shift + pos );
+      shift++;
+    }
+  }
+  /* a shared synapse is shrunk only once along each axis */
+  for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
+  for( i=0; i<net->nerve_num; i++ ){
+    nerve = net->nerve[i];
+    if( nerve->dst->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
+      _nzSynapseForEachTensor( nerve->syn, t, zTensorDelete( t, a, pos, 1 ) );
+      nerve->syn->_mark |= 1 << a;
+    }
+    if( nerve->src->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,false) ) ) ) ){
+      _nzSynapseForEachTensor( nerve->syn, t, zTensorDelete( t, a, pos, 1 ) );
+      nerve->syn->_mark |= 1 << a;
+    }
+  }
+  for( i=0; i<net->ganglion_num; i++ )
+    if( net->ganglion[i]->_mark ) _nzGanglionDeleteTensors( net->ganglion[i], pos );
   return nzNetCheck( net );
+}
+
+/* copy a slice of a tensor along an axis to another slice, or divide the elements of the slice to the two
+ * slices by random ratios. */
+static void _nzTensorSliceDivide(zTensor t, int axis, int from, int to, bool divide)
+{
+  int i, j, r, off, num;
+  double *p, ratio;
+
+  if( !t ) return;
+  for( num=1, i=0; i<t->rank; i++ )
+    if( i != axis ) num *= t->shape[i];
+  for( j=0; j<num; j++ ){
+    for( off=0, r=j, i=t->rank-1; i>=0; i-- ){
+      if( i == axis ) continue;
+      off += ( r % t->shape[i] ) * t->stride[i];
+      r /= t->shape[i];
+    }
+    p = t->buf + off;
+    if( divide ){
+      ratio = zRandF( NZ_DIVIDE_RATIO_DEV_MIN, NZ_DIVIDE_RATIO_DEV_MAX );
+      ratio = zRandI( 0, 1 ) ? 0.5 + ratio : 0.5 - ratio;
+      p[to*t->stride[axis]] = ( 1 - ratio ) * p[from*t->stride[axis]];
+      p[from*t->stride[axis]] *= ratio;
+    } else
+      p[to*t->stride[axis]] = p[from*t->stride[axis]];
+  }
+}
+
+/* copy a slice of the tensors of a ring buffer along an axis to another slice. */
+static void _nzTensorRingSliceCopy(zTensorRing *ring, int axis, int from, int to)
+{
+  if( ring->data ) _nzTensorSliceDivide( ring->data, axis+1, from, to, false );
+}
+
+/* copy the states of a neuron of a ganglion to another neuron. */
+static void _nzGanglionCopyNeuron(nzGanglion *g, int from, int to)
+{
+  _nzTensorSliceDivide( g->z, 0, from, to, false );
+  _nzTensorSliceDivide( g->y, 0, from, to, false );
+  if( g->x ){
+    _nzTensorSliceDivide( g->x, 1, from, to, false );
+    _nzTensorRingSliceCopy( &g->_xh, 1, from, to );
+  }
+  _nzTensorRingSliceCopy( &g->_yh, 0, from, to );
+  _nzTensorRingSliceCopy( &g->_zh, 0, from, to );
+  if( g->_mask ){
+    _nzTensorSliceDivide( g->_mask, 0, from, to, false );
+    _nzTensorSliceDivide( g->_y0, 0, from, to, false );
+    _nzTensorRingSliceCopy( &g->_mh, 0, from, to );
+  }
+  if( g->_funcgrad ) zTensorElem1NC( g->_funcgrad, to ) = zTensorElem1NC( g->_funcgrad, from );
+  zIndexSetElemNC( g->disabled, to, zIndexElemNC( g->disabled, from ) );
+}
+
+/* divide a neuron of a ganglion and those of the ganglia coupled with it through shared synapses. */
+int nzNetGanglionDivideNeuron(nzNet *net, nzGanglion *g, int id)
+{
+  nzNerve *nerve;
+  nzGanglion *h;
+  int i, pos, a, newid;
+
+  if( ( pos = nzGanglionNeuronPos( g, id ) ) < 0 ){
+    ZRUNERROR( NZ_ERR_NEURON_NOT_FOUND, id, zName(g) );
+    return -1;
+  }
+  if( nzGanglionNeuronIsDisabled( g, pos ) ){
+    ZRUNERROR( NZ_ERR_DIVIDE_DISABLED, id, zName(g) );
+    return -1;
+  }
+  _nzNetMarkCoupledGanglia( net, g );
+  for( i=0; i<net->ganglion_num; i++ ){
+    h = net->ganglion[i];
+    if( h->_mark && ( nzGanglionIsSource( h ) || nzGanglionHasLoss( h ) ) ){
+      ZRUNERROR( NZ_ERR_DIVIDE_GANGLION, zName(h) );
+      return -1;
+    }
+  }
+  /* an axis of a synapse cannot be both incoming (bits 0 and 1) and outgoing (bits 2 and 3) */
+  for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
+  for( i=0; i<net->nerve_num; i++ ){
+    nerve = net->nerve[i];
+    if( nerve->dst->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,true);
+    if( nerve->src->_mark ) nerve->syn->_mark |= 4 << _nzNerveAxis(nerve,false);
+  }
+  for( i=0; i<net->synapse_num; i++ )
+    if( ( net->synapse[i]->_mark & ( net->synapse[i]->_mark >> 2 ) ) != 0 ){
+      ZRUNERROR( NZ_ERR_DIVIDE_TIED, zName(net->synapse[i]) );
+      return -1;
+    }
+  if( ( newid = nzNetGanglionInsertNeuron( net, g, pos+1 ) ) < 0 ) return -1;
+  /* the outgoing weights are divided before the incoming weights are copied, so that the weights of a
+   * recurrent nerve are consistent; the states of the optimizer of the new neuron are kept zero */
+  for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
+  for( i=0; i<net->nerve_num; i++ ){
+    nerve = net->nerve[i];
+    if( nerve->src->_mark && !( nerve->syn->_mark & ( 4 << ( a = _nzNerveAxis(nerve,false) ) ) ) ){
+      _nzTensorSliceDivide( nerve->syn->w, a, pos, pos+1, true );
+      nerve->syn->_mark |= 4 << a;
+    }
+  }
+  for( i=0; i<net->nerve_num; i++ ){
+    nerve = net->nerve[i];
+    if( nerve->dst->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
+      _nzTensorSliceDivide( nerve->syn->w, a, pos, pos+1, false );
+      nerve->syn->_mark |= 1 << a;
+    }
+  }
+  for( i=0; i<net->ganglion_num; i++ )
+    if( net->ganglion[i]->_mark ) _nzGanglionCopyNeuron( net->ganglion[i], pos, pos+1 );
+  return newid;
+}
+
+/* the sum of squares of a slice of a tensor along an axis. */
+static double _nzTensorSliceSqrNorm(const zTensorStruct *t, int axis, int pos)
+{
+  int i, j, r, off, num;
+  double v, s = 0;
+
+  for( num=1, i=0; i<t->rank; i++ )
+    if( i != axis ) num *= t->shape[i];
+  for( j=0; j<num; j++ ){
+    for( off=pos*t->stride[axis], r=j, i=t->rank-1; i>=0; i-- ){
+      if( i == axis ) continue;
+      off += ( r % t->shape[i] ) * t->stride[i];
+      r /= t->shape[i];
+    }
+    v = t->buf[off];
+    s += v * v;
+  }
+  return s;
+}
+
+/* choose a neuron to be divided. */
+int nzNetGanglionChooseMother(const nzNet *net, const nzGanglion *g)
+{
+  nzNerve *nerve;
+  int i, j, a, jmax = -1;
+  double s, score, score_max = -1;
+
+  if( !g->_funcgrad || g->_funcgrad_count == 0 ){
+    ZRUNERROR( NZ_ERR_FUNCGRAD_NONE, zName(g) );
+    return -1;
+  }
+  for( j=0; j<nzGanglionNeuronNum(g); j++ ){
+    if( nzGanglionNeuronIsDisabled( g, j ) ) continue;
+    /* a shared synapse is counted only once along each axis */
+    for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
+    for( s=0, i=0; i<net->nerve_num; i++ ){
+      nerve = net->nerve[i];
+      if( nerve->src != g || ( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,false) ) ) ) ) continue;
+      s += _nzTensorSliceSqrNorm( nerve->syn->w, a, j );
+      nerve->syn->_mark |= 1 << a;
+    }
+    score = sqrt( s ) * zTensorElem1NC( g->_funcgrad, j );
+    if( score > score_max ){
+      score_max = score;
+      jmax = j;
+    }
+  }
+  if( jmax < 0 ){
+    ZRUNERROR( NZ_ERR_NO_MOTHER, zName(g) );
+    return -1;
+  }
+  return nzGanglionNeuronID( g, jmax );
 }
 
 /* disable and enable a neuron. */
@@ -507,7 +745,8 @@ static bool _nzGanglionCheck(const nzGanglion *g)
   if( !zTensorShapeIsEqual( g->z, g->y ) || !zTensorShapeIsEqual( g->z, g->_gz ) || !zTensorShapeIsEqual( g->z, g->_dy ) ||
       ( g->target && !zTensorShapeIsEqual( g->z, g->target ) ) ||
       ( g->loss_weight && !zTensorShapeIsEqual( g->z, g->loss_weight ) ) ||
-      zIndexSizeNC(g->id) != nzGanglionNeuronNum(g) || zIndexSizeNC(g->disabled) != nzGanglionNeuronNum(g) ) goto FAILURE;
+      zIndexSizeNC(g->id) != nzGanglionNeuronNum(g) || zIndexSizeNC(g->disabled) != nzGanglionNeuronNum(g) ||
+      ( g->_funcgrad && ( g->_funcgrad->rank != 1 || zTensorShape(g->_funcgrad,0) != nzGanglionNeuronNum(g) ) ) ) goto FAILURE;
   for( i=0; i<g->z->rank; i++ )
     if( g->z->stride[i] != g->y->stride[i] ) goto FAILURE;
   if( !_nzRingShapeIs( &g->_yh, g->y ) || !_nzRingShapeIs( &g->_zh, g->z ) || !_nzRingShapeIs( &g->_gyh, g->y ) ) goto FAILURE;

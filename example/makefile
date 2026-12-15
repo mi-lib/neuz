@@ -14,4 +14,4 @@ all: $(TARGET)
 %: %.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $< $(LINKCXX)
 clean :
-	rm -f *.o *~ core *test *.zbd xor_learned.ztk
+	rm -f *.o *~ core *test *.zbd xor_learned.ztk [0-9] [0-9]?

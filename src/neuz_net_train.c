@@ -192,11 +192,37 @@ double _nzNetBackward(nzNet *net, bool accumulate)
   return l;
 }
 
+/* accumulate the derivatives of the output function of neurons of a ganglion at the latest inputs of the
+ * output function (the internal states before the latest step for a ganglion with dynamics), averaged
+ * over the spatial positions. */
+static void _nzGanglionAccumFuncGrad(nzGanglion *g)
+{
+  const double *u;
+  double y, dy, one = 1, sum;
+  int i, p, ns, off;
+
+  u = nzGanglionHasDyn( g ) ? _nzRingSlot( &g->_xh, 0 ) : _nzRingSlot( &g->_zh, 0 ); /* as the backward pass */
+  ns = _nzGanglionNS( g );
+  for( i=0; i<nzGanglionNeuronNum(g); i++ ){
+    for( sum=0, p=0; p<g->_sp_num; p++ ){
+      off = i*ns + g->_sp_off[p];
+      nzFuncF( &g->func, 1, u+off, &y, 1 ); /* recomputed, since y may be dropped out */
+      nzFuncJVP( &g->func, 1, u+off, &y, &one, &dy, 1 );
+      sum += dy;
+    }
+    zTensorElem1NC( g->_funcgrad, i ) += sum / g->_sp_num;
+  }
+  g->_funcgrad_count++;
+}
+
 /* compute and accumulate the gradient of the current loss. */
-double nzNetBackward(nzNet *net)
+double nzNetAccumGrad(nzNet *net)
 {
   double l;
+  int i;
 
+  for( i=0; i<net->ganglion_num; i++ )
+    if( net->ganglion[i]->_funcgrad ) _nzGanglionAccumFuncGrad( net->ganglion[i] );
   l = _nzNetBackward( net, true );
   net->_grad_count++;
   net->_loss_sum += l;
@@ -234,7 +260,7 @@ static void _nzNetArmijoMove(nzNet *net, double a)
 }
 
 /* the directional derivative -g^T d of the loss along the stored direction d = rscale m (m = g). */
-static double _nzNetArmijoSlope(const nzNet *net)
+static double _nzNetArmijoDirGrad(const nzNet *net)
 {
   nzSynapse *syn;
   double s = 0;
@@ -262,7 +288,7 @@ static bool _nzNetTrainOnceArmijo(nzNet *net)
 
   l = net->_loss_sum / net->_grad_count;
   if( tr->ls_rate > 0 &&
-      l > tr->ls_loss - NZ_TRAIN_ARMIJO_C * tr->ls_rate * _nzNetArmijoSlope( net ) ){
+      l > tr->ls_loss - NZ_TRAIN_ARMIJO_C * tr->ls_rate * _nzNetArmijoDirGrad( net ) ){
     if( tr->ls_shrink < NZ_TRAIN_ARMIJO_SHRINK_MAX ){ /* shrink the step on trial */
       a = tr->ls_rate * NZ_TRAIN_ARMIJO_SHRINK;
       _nzNetArmijoMove( net, a - tr->ls_rate );
@@ -286,7 +312,7 @@ static bool _nzNetTrainOnceArmijo(nzNet *net)
   tr->ls_shrink = 0;
   tr->ls_rate = 0;
   nzNetClearGrad( net );
-  if( ( s = _nzNetArmijoSlope( net ) ) == 0 ) return true; /* a stationary point */
+  if( ( s = _nzNetArmijoDirGrad( net ) ) == 0 ) return true; /* a stationary point */
   tr->step++;
   if( ( tr->ls_rate = nzTrainerRate( tr ) ) <= 0 ) return true;
   _nzNetArmijoMove( net, tr->ls_rate );
@@ -389,7 +415,7 @@ double nzNetTrain(nzNet *net)
 {
   double l;
 
-  l = nzNetBackward( net );
+  l = nzNetAccumGrad( net );
   nzNetTrainRLS( net );
   if( net->_grad_count >= net->trainer.bptt_k ){
     if( net->trainer.type == NZ_TRAIN_ARMIJO ){

@@ -248,21 +248,22 @@ void assert_xor(void)
   for( k=0; k<3000; k++ ){ /* batch learning */
     for( i=0; i<4; i++ ){
       nzNetRefresh( net );
-      zTensorElem1NC( in->y, 0 ) = u[i][0];
-      zTensorElem1NC( in->y, 1 ) = u[i][1];
-      zTensorElem1NC( out->target, 0 ) = t[i];
+      nzGanglionSetYElem( in, 0, u[i][0] );
+      nzGanglionSetYElem( in, 1, u[i][1] );
+      nzGanglionSetTargetElem( out, 0, t[i] );
       nzNetUpdate( net );
-      nzNetBackward( net );
+      nzNetAccumGrad( net );
     }
     nzNetTrainOnce( net );
   }
   for( l=0, i=0; i<4; i++ ){
     nzNetRefresh( net );
-    zTensorElem1NC( in->y, 0 ) = u[i][0];
-    zTensorElem1NC( in->y, 1 ) = u[i][1];
-    zTensorElem1NC( out->target, 0 ) = t[i];
+    nzGanglionSetYElem( in, 0, u[i][0] );
+    nzGanglionSetYElem( in, 1, u[i][1] );
+    nzGanglionSetTargetElem( out, 0, t[i] );
     nzNetUpdate( net );
     l += nzNetLoss( net );
+    if( !zIsTiny( nzNetLoss( net ) - 0.5 * zSqr( nzGanglionYElem( out, 0 ) - nzGanglionTargetElem( out, 0 ) ) ) ) l = HUGE_VAL;
   }
   zAssert( XOR learning, l < 1.0e-3 );
   net_free( net );
@@ -440,6 +441,53 @@ void assert_io(void)
   remove( IO_ZBD );
 }
 
+/* deep copy */
+
+#define CLONE_ZTK1 "neuz_test_clone1.ztk"
+#define CLONE_ZTK2 "neuz_test_clone2.ztk"
+
+void assert_clone(void)
+{
+  nzNet *net, *c1, *c2, empty, ce;
+  nzSynapse *syn;
+  double w;
+  int i;
+  bool result;
+
+  net = io_net();
+  for( i=0; i<nzNetGanglionNum(net); i++ ) /* the capacities are not copied */
+    nzNetGanglionShrink( net, nzNetGanglion(net,i) );
+  io_run_cmp( net, net, 3 ); /* internal states and states of learning to be copied */
+  /* the same contents */
+  c1 = net_clone( net );
+  result = c1 && nzNetCheck( c1 ) &&
+    nzNetWriteZTK( net, CLONE_ZTK1, NZ_SAVE_LEARNING | NZ_SAVE_STATE ) &&
+    nzNetWriteZTK( c1, CLONE_ZTK2, NZ_SAVE_LEARNING | NZ_SAVE_STATE ) && io_file_cmp( CLONE_ZTK1, CLONE_ZTK2 );
+  zAssert( nzNetClone (the same contents), result );
+  /* the copy is independent of the original */
+  syn = nzNetSynapse( c1, nzNetSynapseNum(c1)-1 );
+  w = zTensorElem2NC( nzSynapseW(nzNetSynapse(net,nzNetSynapseNum(net)-1)), 0, 0 );
+  zTensorElem2NC( nzSynapseW(syn), 0, 0 ) = w + 1;
+  result = c1 && zTensorElem2NC( nzSynapseW(nzNetSynapse(net,nzNetSynapseNum(net)-1)), 0, 0 ) == w;
+  zTensorElem2NC( nzSynapseW(syn), 0, 0 ) = w;
+  c2 = net_clone( net );
+  net_free( net ); /* the copies work after the original is destroyed */
+  result = result && c2 && io_run_cmp( c1, c2, 5 );
+  net_free( c1 );
+  result = result && nzNetCheck( c2 ) && nzNetWriteZTK( c2, CLONE_ZTK2, NZ_SAVE_LEARNING | NZ_SAVE_STATE );
+  net_free( c2 );
+  zAssert( nzNetClone (independence), result );
+  /* an empty network */
+  nzNetInit( &empty );
+  result = nzNetClone( &empty, &ce ) && nzNetGanglionNum(&ce) == 0;
+  nzNetDestroy( &ce );
+  nzNetDestroy( &ce );
+  nzNetDestroy( &empty );
+  zAssert( nzNetClone (empty network), result );
+  remove( CLONE_ZTK1 );
+  remove( CLONE_ZTK2 );
+}
+
 /* structural change */
 
 nzNet *struct_net(nzGanglion **in, nzGanglion **h, nzGanglion **out)
@@ -514,6 +562,277 @@ void assert_struct(void)
     nzNetGanglionShrink( net, h ) && nzGanglionNeuronCapacity(h) == nzGanglionNeuronNum(h) && nzNetCheck( net );
   zAssert( nzNetGanglionReserve + nzNetGanglionShrink, result );
   net_free( net );
+}
+
+/* division of neurons */
+
+nzNet *divide_net(nzGanglion **in, nzGanglion **h, nzGanglion **out)
+{
+  nzNet *net;
+
+  net = net_alloc( "divide" );
+  *in = nzNetAddInput( net, "in", 3, 0, NULL );
+  *h = nzNetAddGanglion( net, "h", 4, 0, NULL, "tanh" );
+  *out = nzNetAddGanglion( net, "out", 2, 0, NULL, "identity" );
+  nzNetConnectGanglia( net, *in, *h, 0, NULL, false, NULL, "win" );
+  nzNetConnectGanglia( net, *h, *h, 1, NULL, false, NULL, "wrec" );
+  nzNetConnectGanglia( net, *h, *out, 0, NULL, false, NULL, "wout" );
+  nzNetSetDyn( net, *h, "leaky", NULL );
+  nzNetSetLoss( net, *out, "squared", NULL );
+  nzNetSetBPTT( net, 1, 4 ); /* the inputs affect the outputs through the dynamics one step later */
+  return net;
+}
+
+/* run a network for a fixed sequence of inputs from a step without refreshing it. */
+void divide_run(nzNet *net, int k0, double y[2])
+{
+  nzGanglion *in, *out;
+  int k;
+
+  in = nzNetFindGanglion( net, "in" );
+  out = nzNetFindGanglion( net, "out" );
+  for( k=k0; k<k0+4; k++ ){
+    nzGanglionSetYElem( in, 0, sin( k ) );
+    nzGanglionSetYElem( in, 1, cos( k ) );
+    nzGanglionSetYElem( in, 2, 0.1 * k );
+    nzNetUpdate( net );
+  }
+  y[0] = nzGanglionYElem( out, 0 );
+  y[1] = nzGanglionYElem( out, 1 );
+}
+
+/* check if two rows of a matrix are equal. */
+bool divide_rows_equal(zTensor w, int i1, int i2)
+{
+  int j;
+
+  for( j=0; j<zTensorShape(w,1); j++ )
+    if( zTensorElem2NC(w,i1,j) != zTensorElem2NC(w,i2,j) ) return false;
+  return true;
+}
+
+/* check if two columns of a matrix are divided from a column of another matrix by valid ratios. */
+bool divide_cols_valid(zTensor w, int j1, int j2, zTensor w0, int j0)
+{
+  int i;
+  double r;
+
+  for( i=0; i<zTensorShape(w,0); i++ ){
+    if( !zIsTol( zTensorElem2NC(w,i,j1) + zTensorElem2NC(w,i,j2) - zTensorElem2NC(w0,i,j0), 1.0e-12 ) ) return false;
+    if( zIsTiny( zTensorElem2NC(w0,i,j0) ) ) continue;
+    r = fabs( zTensorElem2NC(w,i,j1) / zTensorElem2NC(w0,i,j0) - 0.5 );
+    if( r < NZ_DIVIDE_RATIO_DEV_MIN - zTOL || r > NZ_DIVIDE_RATIO_DEV_MAX + zTOL ) return false;
+  }
+  return true;
+}
+
+void assert_divide(void)
+{
+  nzNet *net, *net0;
+  nzGanglion *in, *h, *out;
+  zTensor win, wrec, wout;
+  double y0[2], y1[2];
+  int id, k;
+  bool result;
+
+  net = divide_net( &in, &h, &out );
+  net0 = net_clone( net ); /* cloned before running, since the history is not cloned */
+  divide_run( net0, 0, y0 );
+  divide_run( net, 0, y1 ); /* states and histories are not zero */
+  id = nzNetGanglionDivideNeuron( net, h, 1 );
+  divide_run( net0, 4, y0 );
+  divide_run( net, 4, y1 );
+  zAssert( nzNetGanglionDivideNeuron (output unchanged), id == 4 && nzGanglionNeuronNum(h) == 5 &&
+    nzGanglionNeuronPos(h,4) == 2 && nzNetCheck( net ) && zIsTol( y0[0] - y1[0], 1.0e-12 ) && zIsTol( y0[1] - y1[1], 1.0e-12 ) );
+  win = nzNetFindSynapse( net, "win" )->w;
+  wrec = nzNetFindSynapse( net, "wrec" )->w;
+  wout = nzNetFindSynapse( net, "wout" )->w;
+  zAssert( nzNetGanglionDivideNeuron (weights),
+    divide_rows_equal( win, 1, 2 ) && divide_rows_equal( wrec, 1, 2 ) &&
+    divide_cols_valid( wout, 1, 2, nzNetFindSynapse( net0, "wout" )->w, 1 ) &&
+    zIsTol( zTensorElem2NC(wrec,0,1) + zTensorElem2NC(wrec,0,2) - zTensorElem2NC(nzNetFindSynapse( net0, "wrec" )->w,0,1), 1.0e-12 ) );
+  /* the two neurons learn differently */
+  for( k=0; k<10; k++ ){
+    nzGanglionSetYElem( in, 0, sin( k ) );
+    nzGanglionSetYElem( in, 1, cos( k ) );
+    nzGanglionSetYElem( in, 2, 0.1 * k );
+    nzNetUpdate( net );
+    nzGanglionSetTargetElem( out, 0, 1 );
+    nzGanglionSetTargetElem( out, 1, -1 );
+    nzNetTrain( net );
+  }
+  zAssert( nzNetGanglionDivideNeuron (symmetry broken), !divide_rows_equal( win, 1, 2 ) );
+  /* invalid divisions */
+  eprintf( "(error messages are expected)\n" );
+  result = nzNetGanglionDivideNeuron( net, in, 0 ) < 0 && nzNetGanglionDivideNeuron( net, out, 0 ) < 0;
+  nzGanglionDisableNeuron( h, 0 );
+  result = result && nzNetGanglionDivideNeuron( net, h, 0 ) < 0 && nzGanglionNeuronNum(h) == 5;
+  net_free( net );
+  net_free( net0 );
+  net = struct_net( &in, &h, &out ); /* the outgoing weights are tied with the incoming ones */
+  result = result && nzNetGanglionDivideNeuron( net, h, 0 ) < 0 && nzGanglionNeuronNum(h) == 4 && nzNetCheck( net );
+  net_free( net );
+  zAssert( nzNetGanglionDivideNeuron (invalid), result );
+}
+
+/* a Siamese network, whose two branches share the incoming weights */
+nzNet *siamese_net(nzGanglion **ha, nzGanglion **hb)
+{
+  nzNet *net;
+  nzGanglion *a, *b, *out;
+  nzNerve *nerve;
+
+  net = net_alloc( "siamese" );
+  a = nzNetAddInput( net, "a", 2, 0, NULL );
+  b = nzNetAddInput( net, "b", 2, 0, NULL );
+  *ha = nzNetAddGanglion( net, "ha", 3, 0, NULL, "tanh" );
+  *hb = nzNetAddGanglion( net, "hb", 3, 0, NULL, "tanh" );
+  out = nzNetAddGanglion( net, "out", 1, 0, NULL, "identity" );
+  nerve = nzNetConnectGanglia( net, a, *ha, 0, NULL, false, NULL, "w" );
+  nzNetConnectGanglia( net, b, *hb, 0, nerve->syn, false, NULL, NULL );
+  nzNetConnectGanglia( net, *ha, out, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, *hb, out, 0, NULL, false, NULL, NULL );
+  return net;
+}
+
+double siamese_run(nzNet *net)
+{
+  nzGanglion *a, *b;
+
+  a = nzNetFindGanglion( net, "a" );
+  b = nzNetFindGanglion( net, "b" );
+  nzGanglionSetYElem( a, 0, 0.3 ); nzGanglionSetYElem( a, 1, -0.7 );
+  nzGanglionSetYElem( b, 0, 0.5 ); nzGanglionSetYElem( b, 1, 0.2 );
+  nzNetUpdate( net );
+  return nzGanglionYElem( nzNetFindGanglion( net, "out" ), 0 );
+}
+
+void assert_divide_shared(void)
+{
+  nzNet *net;
+  nzGanglion *ha, *hb;
+  double y0;
+  int id;
+  bool result;
+
+  net = siamese_net( &ha, &hb );
+  y0 = siamese_run( net );
+  id = nzNetGanglionAddNeuron( net, ha );
+  zAssert( nzNetGanglionAddNeuron (shared synapse), id == 3 && nzGanglionNeuronNum(ha) == 4 &&
+    nzGanglionNeuronNum(hb) == 4 && nzNetCheck( net ) && siamese_run( net ) == y0 );
+  result = nzNetGanglionDeleteNeuron( net, hb, nzGanglionNeuronID(hb,3) );
+  zAssert( nzNetGanglionDeleteNeuron (shared synapse), result && nzGanglionNeuronNum(ha) == 3 &&
+    nzGanglionNeuronNum(hb) == 3 && nzNetCheck( net ) && zIsTiny( siamese_run( net ) - y0 ) );
+  id = nzNetGanglionDivideNeuron( net, ha, 1 );
+  zAssert( nzNetGanglionDivideNeuron (shared synapse), id >= 0 && nzGanglionNeuronNum(ha) == 4 &&
+    nzGanglionNeuronNum(hb) == 4 && nzNetCheck( net ) && zIsTol( siamese_run( net ) - y0, 1.0e-12 ) );
+  /* a failure because of the capacity of a coupled ganglion does not change the network */
+  nzNetGanglionShrink( net, hb );
+  nzNetLockCapacity( net );
+  eprintf( "(an error message is expected)\n" );
+  result = nzNetGanglionAddNeuron( net, ha ) < 0 && nzGanglionNeuronNum(ha) == 4 &&
+    nzGanglionNeuronNum(hb) == 4 && nzNetCheck( net );
+  zAssert( nzNetGanglionAddNeuron (capacity of a coupled ganglion), result );
+  net_free( net );
+}
+
+/* derivatives of the output functions and the choice of a neuron to be divided */
+
+nzNet *funcgrad_net(bool dyn, nzGanglion **in, nzGanglion **h, nzNerve **nout)
+{
+  nzNet *net;
+  nzGanglion *out;
+
+  net = net_alloc( "funcgrad" );
+  *in = nzNetAddInput( net, "in", 2, 0, NULL );
+  *h = nzNetAddGanglion( net, "h", 4, 0, NULL, "tanh" );
+  out = nzNetAddGanglion( net, "out", 2, 0, NULL, "identity" );
+  nzNetConnectGanglia( net, *in, *h, 0, NULL, false, NULL, NULL );
+  *nout = nzNetConnectGanglia( net, *h, out, 0, NULL, false, NULL, NULL );
+  if( dyn ) nzNetSetDyn( net, *h, "leaky", NULL );
+  nzNetSetLoss( net, out, "squared", NULL );
+  return net;
+}
+
+void assert_funcgrad(void)
+{
+  nzNet *net;
+  nzGanglion *in, *h, *sm;
+  nzNerve *nout;
+  zVec mean, v;
+  double y, s, score, score_max;
+  int k, j, jmax, id, dyn;
+  bool result = true, ok;
+
+  mean = zVecAlloc( 4 );
+  for( dyn=0; dyn<2; dyn++ ){
+    net = funcgrad_net( dyn, &in, &h, &nout );
+    nzNetGanglionEnableFuncGrad( net, h );
+    eprintf( "(error messages are expected)\n" );
+    ok = nzGanglionGetFuncGrad( h, mean ) && zVecIsTiny( mean ) && nzNetGanglionChooseMother( net, h ) < 0;
+    zVecZero( mean );
+    for( k=0; k<20; k++ ){
+      nzGanglionSetYElem( in, 0, sin( k ) );
+      nzGanglionSetYElem( in, 1, 2 * cos( k ) );
+      nzNetUpdate( net );
+      for( j=0; j<4; j++ ){
+        y = nzGanglionYElem( h, j ); /* y = tanh(u), where u is z or the state */
+        zVecElemNC(mean,j) += ( 1 - y * y ) / 20;
+      }
+      nzNetAccumGrad( net );
+    }
+    nzNetClearGrad( net );
+    v = zVecAlloc( 4 );
+    ok = ok && nzGanglionGetFuncGrad( h, v ) && zVecEqual( v, mean, 1.0e-12 );
+    /* the neuron chosen */
+    for( score_max=-1, jmax=-1, j=0; j<4; j++ ){
+      s = zSqr( zTensorElem2NC( nout->syn->w, 0, j ) ) + zSqr( zTensorElem2NC( nout->syn->w, 1, j ) );
+      if( ( score = sqrt( s ) * zVecElemNC(mean,j) ) > score_max ){
+        score_max = score;
+        jmax = j;
+      }
+    }
+    ok = ok && nzNetGanglionChooseMother( net, h ) == nzGanglionNeuronID( h, jmax );
+    nzGanglionDisableNeuron( h, nzGanglionNeuronID( h, jmax ) );
+    ok = ok && nzNetGanglionChooseMother( net, h ) != nzGanglionNeuronID( h, jmax );
+    nzGanglionEnableNeuron( h, nzGanglionNeuronID( h, jmax ) );
+    /* structural changes */
+    id = nzNetGanglionDivideNeuron( net, h, nzGanglionNeuronID( h, 1 ) );
+    nzNetGanglionAddNeuron( net, h );
+    zVecFree( v );
+    v = zVecAlloc( 6 );
+    ok = ok && id >= 0 && nzGanglionGetFuncGrad( h, v ) &&
+      zIsTiny( zVecElemNC(v,0) - zVecElemNC(mean,0) ) && zIsTiny( zVecElemNC(v,1) - zVecElemNC(mean,1) ) &&
+      zIsTiny( zVecElemNC(v,2) - zVecElemNC(mean,1) ) && zIsTiny( zVecElemNC(v,3) - zVecElemNC(mean,2) ) &&
+      zIsTiny( zVecElemNC(v,5) );
+    nzNetGanglionDeleteNeuron( net, h, id );
+    zVecFree( v );
+    v = zVecAlloc( 5 );
+    ok = ok && nzGanglionGetFuncGrad( h, v ) && zIsTiny( zVecElemNC(v,2) - zVecElemNC(mean,2) ) &&
+      nzNetGanglionReserve( net, h, 10 ) && nzNetGanglionShrink( net, h ) && nzNetCheck( net );
+    nzGanglionResetFuncGrad( h );
+    ok = ok && nzGanglionGetFuncGrad( h, v ) && zVecIsTiny( v );
+    zVecFree( v );
+    nzNetGanglionDisableFuncGrad( net, h );
+    ok = ok && nzNetGanglionChooseMother( net, h ) < 0 && nzNetCheck( net );
+    if( !ok ){
+      eprintf( "failed with%s dynamics\n", dyn ? "" : "out" );
+      result = false;
+    }
+    net_free( net );
+  }
+  zVecFree( mean );
+  zAssert( nzNetGanglionEnableFuncGrad + nzNetGanglionChooseMother, result );
+  /* invalid ganglia */
+  net = funcgrad_net( false, &in, &h, &nout );
+  sm = nzNetAddGanglion( net, "sm", 2, 0, NULL, "softmax" );
+  nzNetConnectGanglia( net, h, sm, 0, NULL, false, NULL, NULL );
+  nzNetLockCapacity( net );
+  eprintf( "(error messages are expected)\n" );
+  result = !nzNetGanglionEnableFuncGrad( net, in ) && !nzNetGanglionEnableFuncGrad( net, sm ) &&
+    !nzNetGanglionEnableFuncGrad( net, h );
+  net_free( net );
+  zAssert( nzNetGanglionEnableFuncGrad (invalid), result );
 }
 
 /* recursive least squares */
@@ -872,7 +1191,7 @@ void assert_opt(void)
   zTensorElem1NC( nzGanglionTarget(out), 0 ) = 100;
   zTensorElem1NC( nzGanglionTarget(out), 1 ) = -100;
   nzNetUpdate( net );
-  nzNetBackward( net );
+  nzNetAccumGrad( net );
   nzNetTrainOnce( net );
   dw = sqrt( zSqr( zTensorElem2NC( w, 0, 0 ) - w0[0] ) + zSqr( zTensorElem2NC( w, 1, 0 ) - w0[1] ) );
   zAssert( nzNetTrainOnce (clipping), zIsTiny( dw - 0.05 ) );
@@ -891,7 +1210,7 @@ bool armijo_batch(nzNet *net)
   zTensorElem1NC( nzGanglionY(nzNetFindGanglion(net,"in")), 0 ) = 1;
   zTensorElem1NC( nzGanglionTarget(nzNetFindGanglion(net,"out")), 0 ) = 0;
   nzNetUpdate( net );
-  nzNetBackward( net );
+  nzNetAccumGrad( net );
   return nzNetTrainOnce( net );
 }
 
@@ -991,7 +1310,7 @@ void assert_armijo(void)
       zTensorElem1NC( in->y, 1 ) = u[i][1];
       zTensorElem1NC( out->target, 0 ) = t[i];
       nzNetUpdate( net );
-      l += nzNetBackward( net );
+      l += nzNetAccumGrad( net );
     }
     if( !nzNetTrainOnce( net ) ) result = false;
     if( nzNetTrainer(net)->ls_shrink == 0 ){ /* accepted */
@@ -1272,7 +1591,11 @@ int main(int argc, char *argv[])
   assert_gradcheck_softmax();
   assert_xor();
   assert_io();
+  assert_clone();
   assert_struct();
+  assert_divide();
+  assert_divide_shared();
+  assert_funcgrad();
   assert_rls();
   assert_init();
   assert_bias();

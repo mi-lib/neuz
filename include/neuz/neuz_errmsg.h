@@ -50,6 +50,13 @@
 #define NZ_ERR_INVALID_DROPOUT     "invalid rate of dropout %g"
 #define NZ_ERR_UNKNOWN_DROPOUT_UNIT "unknown unit of dropout: %s"
 #define NZ_ERR_ARMIJO_ONLINE       "the optimizer armijo is only for batch learning; use nzNetTrainOnce()"
+#define NZ_ERR_DIVIDE_DISABLED     "a disabled neuron %d of %s cannot be divided"
+#define NZ_ERR_DIVIDE_GANGLION     "neurons of %s cannot be divided, since it is an input ganglion or has a loss"
+#define NZ_ERR_DIVIDE_TIED         "synapse %s ties the incoming and outgoing weights of neurons to be divided"
+#define NZ_ERR_FUNCGRAD_SOURCE     "derivatives of the output function cannot be accumulated in an input or a constant ganglion %s"
+#define NZ_ERR_FUNCGRAD_FUNC       "output function %s of %s is not elementwise"
+#define NZ_ERR_FUNCGRAD_NONE       "no derivative of the output function has been accumulated in %s"
+#define NZ_ERR_NO_MOTHER           "no neuron of %s can be divided"
 #define NZ_ERR_DROPOUT_SOURCE      "dropout cannot be applied to an input or a constant ganglion %s"
 
 /* warning messages */

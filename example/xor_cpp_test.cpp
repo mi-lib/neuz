@@ -1,42 +1,53 @@
-/* learning of XOR with the methods of C++. */
+#include <iostream>
 #include <neuz/neuz.h>
+
+double net_update(nzNet &net, nzGanglion *in, double i0, double i1, nzGanglion *out, double t)
+{
+  in->setYElem( 0, i0 );
+  in->setYElem( 1, i1 );
+  out->setTargetElem( 0, t );
+  net.update();
+  return net.loss();
+}
+
+void net_accum(nzNet &net, nzGanglion *in, const double u[4][2], nzGanglion *out, const double t[4])
+{
+  for(int i=0; i<4; i++ ){
+    net_update( net, in, u[i][0], u[i][1], out, t[i] );
+    net.accumGrad();
+  }
+}
+
+void net_output(nzNet &net, nzGanglion *in, const double u[4][2], nzGanglion *out, const double t[4])
+{
+  double loss = 0;
+  for(int i=0; i<4; i++ ){
+    loss += net_update( net, in, u[i][0], u[i][1], out, t[i] );
+    std::cout << u[i][0] << " xor " << u[i][1] << " -> " << out->yElem(0) << std::endl;
+  }
+  std::cout << "loss = " << loss << std::endl;
+}
 
 int main(int argc, char *argv[])
 {
-  nzNet net, net2;
-  nzGanglion *in, *h, *out;
-  double u[4][2] = { {0,0}, {0,1}, {1,0}, {1,1} }, t[4] = { 0, 1, 1, 0 };
-  int i, k;
+  nzNet net;
+  nzGanglion *in, *hidden, *out;
 
   zRandInit();
   in = net.addInput( "in", 2 );
-  h = net.addGanglion( "h", 8, "tanh" );
+  hidden = net.addGanglion( "hidden", 8, "sigmoid" );
   out = net.addGanglion( "out", 1, "sigmoid" );
-  net.connectGanglia( in, h );
-  net.connectGanglia( h, out );
+  net.connectGanglia( in, hidden );
+  net.connectGanglia( hidden, out );
   net.setLoss( out, "squared" );
   net.getTrainer()->rate = 0.05;
-  for( k=0; k<3000; k++ ){
-    for( i=0; i<4; i++ ){
-      net.refresh();
-      zTensorElem1NC( in->y, 0 ) = u[i][0];
-      zTensorElem1NC( in->y, 1 ) = u[i][1];
-      zTensorElem1NC( out->target, 0 ) = t[i];
-      net.update();
-      net.backward();
-    }
+
+  double u[4][2] = { {0,0}, {0,1}, {1,0}, {1,1} }, t[4] = { 0, 1, 1, 0 };
+  const int num_train = 3000;
+  for(int k=0; k<num_train; k++ ){
+    net_accum( net, in, u, out, t );
     net.trainOnce();
   }
-  for( i=0; i<4; i++ ){
-    net.refresh();
-    zTensorElem1NC( in->y, 0 ) = u[i][0];
-    zTensorElem1NC( in->y, 1 ) = u[i][1];
-    net.update();
-    printf( "%g xor %g -> %g\n", u[i][0], u[i][1], zTensorElem1NC( out->y, 0 ) );
-  }
-  /* a deep copy, destroyed by the destructor */
-  if( !net.clone( net2 ) ) return 1;
-  printf( "ganglia: %d, nerves: %d, synapses: %d, bias of h: %s\n",
-    net2.getGanglionNum(), net2.getNerveNum(), net2.getSynapseNum(), net2.findGanglion( "h" )->bias() ? "yes" : "no" );
+  net_output( net, in, u, out, t );
   return 0;
 }
