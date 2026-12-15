@@ -24,7 +24,8 @@ __BEGIN_DECLS
  * optimizer (the null pointers if not used). The weights of a dense nerve are a matrix whose rows and
  * columns correspond to the neurons of the destination and the source ganglia, respectively.
  * \a rate_scale multiplies the learning rate (0 to freeze the weights).
- * The members are not supposed to be modified directly except the values of the weights.
+ * The members are not supposed to be modified directly except the values of the weights. Use
+ * nzNetSetSynapseRateScale() to change \a rate_scale.
  */
 ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzSynapse ){
   Z_NAMED_CLASS;
@@ -39,10 +40,11 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzSynapse ){
 
 #define nzSynapseW(s)              (s)->w
 #define nzSynapseRateScale(s)      (s)->rate_scale
-#define nzSynapseSetRateScale(s,r) ( (s)->rate_scale = (r) )
+#define nzSynapseIsFrozen(s)       ( (s)->rate_scale == 0 )
 
 /*! \brief initialize weights of a synapse by random numbers.
  *
+ * nzSynapseInitUniform() sets the weights of a synapse \a s for uniform random numbers in [\a min, \a max].
  * nzSynapseInitGlorot() sets the weights of a synapse \a syn for uniform random numbers in [-a, a],
  * where a = sqrt( 6 / ( \a fan_in + \a fan_out ) ).
  *  X. Glorot and Y. Bengio, Understanding the difficulty of training deep feedforward neural networks,
@@ -55,6 +57,7 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzSynapse ){
  */
 __NEUZ_EXPORT void nzSynapseInitGlorot(nzSynapse *syn, int fan_in, int fan_out);
 __NEUZ_EXPORT void nzSynapseInitHe(nzSynapse *syn, int fan_in);
+#define nzSynapseInitUniform(s,min,max) zTensorRandUniform( (s)->w, min, max )
 
 /* ********************************************************** */
 /* ganglion
@@ -395,6 +398,8 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   bool setLossWeight(nzGanglion *g);
   bool setRLS(nzGanglion *g, double lambda, double delta);
   bool unsetRLS(nzGanglion *g);
+  bool setSynapseRateScale(nzSynapse *syn, double r);
+  bool freezeSynapse(nzSynapse *syn);
   bool setDropout(nzGanglion *g, double p, int unit);
   bool setBias(nzGanglion *g, bool bias);
   void enableDropout();
@@ -508,6 +513,20 @@ __NEUZ_EXPORT bool nzNetSetLoss(nzNet *net, nzGanglion *g, const char *name, con
 __NEUZ_EXPORT bool nzNetSetLossWeight(nzNet *net, nzGanglion *g);
 __NEUZ_EXPORT bool nzNetSetRLS(nzNet *net, nzGanglion *g, double lambda, double delta);
 __NEUZ_EXPORT bool nzNetUnsetRLS(nzNet *net, nzGanglion *g);
+
+/*! \brief set the scale of the learning rate of a synapse.
+ *
+ * nzNetSetSynapseRateScale() sets the scale of the learning rate of a synapse \a syn in a network \a net
+ * for \a r. The weights of \a syn are frozen if \a r is 0.
+ * nzNetFreezeSynapse() freezes the weights of \a syn.
+ * Since the synapses learned by RLS learners are those not frozen, freezing or unfreezing \a syn
+ * re-prepares the RLS learners, the inverse correlation matrices of which are reset if their sizes
+ * change. Freezing or unfreezing allocates memory, and fails while the capacity of \a net is locked.
+ * \return
+ * They return the true value if they succeed, or the false value otherwise.
+ */
+__NEUZ_EXPORT bool nzNetSetSynapseRateScale(nzNet *net, nzSynapse *syn, double r);
+#define nzNetFreezeSynapse(net,syn) nzNetSetSynapseRateScale( net, syn, 0 )
 
 /*! \brief dropout of a ganglion.
  *
@@ -932,6 +951,8 @@ inline bool nzNet::setLoss(nzGanglion *g, const char *name, const double *prm = 
 inline bool nzNet::setLossWeight(nzGanglion *g){ return nzNetSetLossWeight( this, g ); }
 inline bool nzNet::setRLS(nzGanglion *g, double lambda, double delta){ return nzNetSetRLS( this, g, lambda, delta ); }
 inline bool nzNet::unsetRLS(nzGanglion *g){ return nzNetUnsetRLS( this, g ); }
+inline bool nzNet::setSynapseRateScale(nzSynapse *syn, double r){ return nzNetSetSynapseRateScale( this, syn, r ); }
+inline bool nzNet::freezeSynapse(nzSynapse *syn){ return nzNetFreezeSynapse( this, syn ); }
 inline bool nzNet::setDropout(nzGanglion *g, double p, int unit){ return nzNetSetDropout( this, g, p, unit ); }
 inline bool nzNet::setBias(nzGanglion *g, bool bias){ return nzNetSetBias( this, g, bias ); }
 inline void nzNet::enableDropout(){ nzNetEnableDropout( this ); }

@@ -302,7 +302,7 @@ nzNet *io_net(void)
   zTensorElem1NC( nzGanglionLossWeight(out), 1 ) = 0.5;
   nzNetSetLoss( net, ro, "squared", NULL );
   nzNetSetRLS( net, ro, 0.99, 0.1 );
-  nzSynapseSetRateScale( n1->syn, 0.5 );
+  nzNetSetSynapseRateScale( net, n1->syn, 0.5 );
   /* structural changes */
   nzNetGanglionReserve( net, h, 8 );
   id = nzNetGanglionInsertNeuron( net, h, 1 );
@@ -846,12 +846,12 @@ nzNet *rls_net(nzGanglion **in, nzGanglion **res, nzGanglion **ro)
   *res = nzNetAddGanglion( net, "res", 6, 0, NULL, "tanh" );
   *ro = nzNetAddGanglion( net, "ro", 2, 0, NULL, "identity" );
   /* fixed reservoir */
-  nzSynapseSetRateScale( nzNetConnectGanglia( net, *in, *res, 0, NULL, false, NULL, NULL )->syn, 0 );
-  nzSynapseSetRateScale( nzNetConnectGanglia( net, *res, *res, 1, NULL, false, NULL, NULL )->syn, 0 );
-  nzSynapseSetRateScale( nzGanglionBias(*res), 0 );
-  zTensorRandUniform( nzSynapseW(nzGanglionBias(*res)), -1, 1 );
+  nzNetFreezeSynapse( net, nzNetConnectGanglia( net, *in, *res, 0, NULL, false, NULL, NULL )->syn );
+  nzNetFreezeSynapse( net, nzNetConnectGanglia( net, *res, *res, 1, NULL, false, NULL, NULL )->syn );
+  nzNetFreezeSynapse( net, nzGanglionBias(*res) );
+  nzSynapseInitUniform( nzGanglionBias(*res), -1, 1 );
   nzNetConnectGanglia( net, *res, *ro, 0, NULL, false, NULL, NULL );
-  zTensorRandUniform( nzSynapseW(nzGanglionBias(*ro)), -1, 1 ); /* a nonzero prior */
+  nzSynapseInitUniform( nzGanglionBias(*ro), -1, 1 ); /* a nonzero prior */
   nzNetSetLoss( net, *ro, "squared", NULL );
   nzNetSetRLS( net, *ro, 1.0, 0.01 );
   return net;
@@ -939,6 +939,83 @@ void assert_rls(void)
   for( i=0; i<7; i++ )
     if( i != 2 && ( zTensorElem2NC(ro->rls->P,2,i) != 0 || zTensorElem2NC(ro->rls->P,i,2) != 0 ) ) result = false;
   zAssert( nzNetGanglionInsertNeuron (RLS), result && nzNetCheck( net ) );
+  net_free( net );
+}
+
+/* scale of the learning rate of a synapse */
+
+bool rls_p_is_initial(nzGanglion *g, int n)
+{
+  int i, j;
+
+  if( zTensorShape(g->rls->P,0) != n ) return false;
+  for( i=0; i<n; i++ )
+    for( j=0; j<n; j++ )
+      if( zTensorElem2NC(g->rls->P,i,j) != ( i == j ? 1.0 / g->rls->delta : 0 ) ) return false;
+  return true;
+}
+
+void rate_scale_run(nzNet *net, nzGanglion *in, nzGanglion *ro, int n)
+{
+  int k;
+
+  for( k=0; k<n; k++ ){
+    zTensorRandUniform( nzGanglionY(in), -1, 1 );
+    nzNetUpdate( net );
+    zTensorRandUniform( nzGanglionTarget(ro), -1, 1 );
+    nzNetTrain( net );
+  }
+}
+
+void assert_rate_scale(void)
+{
+  nzNet *net;
+  nzGanglion *in, *res, *ro, *sp;
+  nzSynapse *wout, *wrec, *wsp;
+  double w0;
+  int spatial[] = { 2 };
+  bool result;
+
+  net = rls_net( &in, &res, &ro );
+  wout = io_find_nerve( net, "res", "ro" )->syn;
+  wrec = io_find_nerve( net, "res", "res" )->syn;
+  /* freezing a synapse learned by RLS shrinks the inverse correlation matrix */
+  rate_scale_run( net, in, ro, 5 );
+  result = nzNetFreezeSynapse( net, wout ) && nzSynapseIsFrozen( wout ) && !wout->_rls && rls_p_is_initial( ro, 1 );
+  w0 = zTensorElem2NC( nzSynapseW(wout), 1, 3 );
+  rate_scale_run( net, in, ro, 5 );
+  result = result && zTensorElem2NC( nzSynapseW(wout), 1, 3 ) == w0;
+  /* unfreezing it extends the matrix again */
+  result = result && nzNetSetSynapseRateScale( net, wout, 1 ) && !nzSynapseIsFrozen( wout ) && wout->_rls && rls_p_is_initial( ro, 7 );
+  rate_scale_run( net, in, ro, 5 );
+  result = result && zTensorElem2NC( nzSynapseW(wout), 1, 3 ) != w0;
+  /* a synapse not entering the RLS ganglion is learned by the gradient */
+  result = result && nzNetSetSynapseRateScale( net, wrec, 1 ) && !wrec->_rls && zTensorShape(ro->rls->P,0) == 7;
+  rate_scale_run( net, in, ro, 5 );
+  zAssert( nzNetSetSynapseRateScale + nzNetFreezeSynapse, result && nzNetCheck( net ) );
+  /* while the capacity is locked, only the scale of a trainable synapse can be changed */
+  nzNetLockCapacity( net );
+  eprintf( "(an error message is expected)\n" );
+  result = !nzNetFreezeSynapse( net, wout ) && nzSynapseRateScale( wout ) == 1 &&
+    nzNetSetSynapseRateScale( net, wrec, 0.5 ) && nzSynapseRateScale( wrec ) == 0.5;
+  nzNetUnlockCapacity( net );
+  zAssert( nzNetSetSynapseRateScale (locked), result );
+  net_free( net );
+  /* unfreezing a synapse that violates the condition of RLS fails without change */
+  net = net_alloc( "rate_scale" );
+  in = nzNetAddInput( net, "in", 1, 0, NULL );
+  sp = nzNetAddGanglion( net, "sp", 1, 1, spatial, "tanh" );
+  ro = nzNetAddGanglion( net, "ro", 1, 0, NULL, "identity" );
+  nzNetConnectGanglia( net, in, sp, 0, NULL, false, NULL, NULL );
+  wsp = nzNetConnectGanglia( net, sp, ro, 0, NULL, false, NULL, NULL )->syn;
+  nzNetFreezeSynapse( net, wsp );
+  nzNetSetLoss( net, ro, "squared", NULL );
+  result = nzNetSetRLS( net, ro, 1.0, 0.01 );
+  eprintf( "(an error message is expected)\n" );
+  result = result && !nzNetSetSynapseRateScale( net, wsp, 1 ) && nzSynapseIsFrozen( wsp ) && !wsp->_rls &&
+    rls_p_is_initial( ro, 1 ) && nzNetCheck( net );
+  rate_scale_run( net, in, ro, 5 );
+  zAssert( nzNetSetSynapseRateScale (RLS condition), result );
   net_free( net );
 }
 
@@ -1071,7 +1148,7 @@ void assert_gradcheck_conv(void)
   nzNetConnectGanglia( net, c2, seq.out, 0, NULL, false, NULL, NULL ); /* fully connected */
   nzNetConnectGanglia( net, seq.out, c1, 1, NULL, false, NULL, NULL ); /* broadcast */
   for( i=0; i<nzNetGanglionNum(net); i++ ) /* biases broadcast to channels */
-    if( nzGanglionBias( nzNetGanglion(net,i) ) ) zTensorRandUniform( nzSynapseW(nzGanglionBias(nzNetGanglion(net,i))), -1, 1 );
+    if( nzGanglionBias( nzNetGanglion(net,i) ) ) nzSynapseInitUniform( nzGanglionBias(nzNetGanglion(net,i)), -1, 1 );
   nzNetSetLoss( net, seq.out, "squared", NULL );
   zAssert( nzNetGradCheck (convolution), nzNetGradCheck( net, 3, seq_set, &seq, TOL, &err ) );
   net_free( net );
@@ -1597,6 +1674,7 @@ int main(int argc, char *argv[])
   assert_divide_shared();
   assert_funcgrad();
   assert_rls();
+  assert_rate_scale();
   assert_init();
   assert_bias();
   assert_gradcheck_conv();

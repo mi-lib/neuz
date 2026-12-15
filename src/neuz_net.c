@@ -731,6 +731,26 @@ bool nzNetUnsetRLS(nzNet *net, nzGanglion *g)
   return _nzNetPrepare( net );
 }
 
+/* set the scale of the learning rate of a synapse. */
+bool nzNetSetSynapseRateScale(nzNet *net, nzSynapse *syn, double r)
+{
+  double r_old;
+
+  r_old = syn->rate_scale;
+  if( ( r_old == 0 ) == ( r == 0 ) ){ /* trainability unchanged */
+    syn->rate_scale = r;
+    return true;
+  }
+  if( _nzNetIsLocked( net, r == 0 ? "freezing a synapse" : "unfreezing a synapse" ) ) return false;
+  syn->rate_scale = r;
+  if( !_nzNetPrepare( net ) ){
+    syn->rate_scale = r_old;
+    _nzNetPrepare( net );
+    return false;
+  }
+  return true;
+}
+
 /* the nerve of the bias of a ganglion. */
 nzNerve *_nzGanglionBiasNerve(const nzGanglion *g)
 {
