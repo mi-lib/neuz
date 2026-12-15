@@ -478,6 +478,13 @@ static bool _nzGanglionSpatialIsEqual(const nzGanglion *g1, const nzGanglion *g2
   return true;
 }
 
+/* size of an axis of the result of a convolution (0 if the kernel is larger than the padded axis). */
+static int _nzConvLen(int len, int ksize, int stride, int pad)
+{
+  len += 2 * pad - ksize;
+  return ksize > 0 && len >= 0 ? len / stride + 1 : 0;
+}
+
 /* the shape and the capacity of the weights of a nerve. */
 bool _nzNerveWeightShape(const nzNerve *nerve, int *rank, int shape[], int capacity[])
 {
@@ -496,8 +503,8 @@ bool _nzNerveWeightShape(const nzNerve *nerve, int *rank, int shape[], int capac
     }
     for( i=0; i<nsp; i++ ){
       shape[i+2] = capacity[i+2] = nerve->ksize[i];
-      len = src->z->shape[i+1] + 2*nerve->pad[i] - shape[i+2];
-      if( shape[i+2] <= 0 || len < 0 || dst->z->shape[i+1] != len / nerve->stride[i] + 1 ){
+      len = _nzConvLen( src->z->shape[i+1], nerve->ksize[i], nerve->stride[i], nerve->pad[i] );
+      if( len <= 0 || dst->z->shape[i+1] != len ){
         ZRUNERROR( NZ_ERR_CONV_SHAPE, zName(dst), zName(src) );
         return false;
       }
@@ -1001,6 +1008,50 @@ nzNerve *_nzNetConnectGanglia(nzNet *net, int type, nzGanglion *src, nzGanglion 
   zFree( capacity );
   _nzNerveFree( nerve );
   return NULL;
+}
+
+/* spatial shape of the result of a convolution. */
+bool nzGanglionConvSpatialSize(const nzGanglion *src, const int ksize[], const int stride[], const int pad[], int spatial[])
+{
+  int i, k;
+
+  if( src->z->rank < 2 ){
+    ZRUNERROR( NZ_ERR_CONV_SPATIAL, zName(src) );
+    return false;
+  }
+  for( i=0; i<src->z->rank-1; i++ ){
+    k = ksize && ksize[i] > 0 ? ksize[i] : 1;
+    if( ( spatial[i] = _nzConvLen( src->z->shape[i+1], k,
+          stride && stride[i] > 0 ? stride[i] : 1, pad && pad[i] > 0 ? pad[i] : 0 ) ) == 0 ){
+      ZRUNERROR( NZ_ERR_CONV_KERNEL, k, i, zName(src) );
+      return false;
+    }
+  }
+  return true;
+}
+
+/* add a ganglion that receives a convolution. */
+nzGanglion *nzNetAddGanglionConv(nzNet *net, const char *name, int n, nzGanglion *src, const int ksize[], const int stride[], const int pad[], const char *func)
+{
+  nzGanglion *g = NULL;
+  int *spatial;
+
+  if( src->z->rank < 2 ){
+    ZRUNERROR( NZ_ERR_CONV_SPATIAL, zName(src) );
+    return NULL;
+  }
+  if( !( spatial = zAlloc( int, src->z->rank-1 ) ) ){
+    ZALLOCERROR();
+    return NULL;
+  }
+  if( nzGanglionConvSpatialSize( src, ksize, stride, pad, spatial ) &&
+      ( g = nzNetAddGanglion( net, name, n, src->z->rank-1, spatial, func ) ) &&
+      !nzNetConnectGangliaConv( net, src, g, 0, ksize, stride, pad, NULL, NULL, NULL ) ){
+    nzNetDeleteGanglion( net, g );
+    g = NULL;
+  }
+  zFree( spatial );
+  return g;
 }
 
 /* add a dense nerve. */

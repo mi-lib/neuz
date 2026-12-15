@@ -148,6 +148,15 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
   void setYElem(int i, double val);
   double targetElem(int i) const;
   void setTargetElem(int i, double val);
+  double channelElem1D(int c, int i) const;
+  void setChannelElem1D(int c, int i, double val);
+  double targetChannelElem1D(int c, int i) const;
+  void setTargetChannelElem1D(int c, int i, double val);
+  double channelElem2D(int c, int i, int j) const;
+  void setChannelElem2D(int c, int i, int j, double val);
+  double targetChannelElem2D(int c, int i, int j) const;
+  void setTargetChannelElem2D(int c, int i, int j, double val);
+  bool convSpatialSize(const int ksize[], const int stride[], const int pad[], int spatial[]) const;
   void initState();
   zTensor gradY(zTensor view, int shape[], int stride[]) const;
   bool disableNeuron(int id);
@@ -191,6 +200,27 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
 #define nzGanglionSetYElem(g,i,val)       ( nzGanglionYElem(g,i) = (val) )
 #define nzGanglionTargetElem(g,i)         zTensorElem1NC( (g)->target, i )
 #define nzGanglionSetTargetElem(g,i,val)  ( nzGanglionTargetElem(g,i) = (val) )
+
+/*! \brief access an element of the outputs or the targets of a ganglion with channels.
+ *
+ * nzGanglionChannelElem1D() and nzGanglionTargetChannelElem1D() are the output and the target at a
+ * spatial position \a i of the channel (neuron) at \a c of a ganglion \a g with one spatial axis (e.g. a
+ * signal), respectively. nzGanglionSetChannelElem1D() and nzGanglionSetTargetChannelElem1D() set them
+ * for \a val.
+ * nzGanglionChannelElem2D(), nzGanglionTargetChannelElem2D(), nzGanglionSetChannelElem2D() and
+ * nzGanglionSetTargetChannelElem2D() are those at a spatial position (\a i, \a j) of \a g with two
+ * spatial axes (e.g. an image), where \a i and \a j are along the first and the second spatial axes.
+ * \a c is the position of a neuron (not the ID). The targets exist only for a ganglion with a loss.
+ * The ranges of the indices are not checked.
+ */
+#define nzGanglionChannelElem1D(g,c,i)              zTensorElem2NC( (g)->y, c, i )
+#define nzGanglionSetChannelElem1D(g,c,i,val)       ( nzGanglionChannelElem1D(g,c,i) = (val) )
+#define nzGanglionTargetChannelElem1D(g,c,i)        zTensorElem2NC( (g)->target, c, i )
+#define nzGanglionSetTargetChannelElem1D(g,c,i,val) ( nzGanglionTargetChannelElem1D(g,c,i) = (val) )
+#define nzGanglionChannelElem2D(g,c,i,j)              zTensorElem3NC( (g)->y, c, i, j )
+#define nzGanglionSetChannelElem2D(g,c,i,j,val)       ( nzGanglionChannelElem2D(g,c,i,j) = (val) )
+#define nzGanglionTargetChannelElem2D(g,c,i,j)        zTensorElem3NC( (g)->target, c, i, j )
+#define nzGanglionSetTargetChannelElem2D(g,c,i,j,val) ( nzGanglionTargetChannelElem2D(g,c,i,j) = (val) )
 
 /*! \brief ID of a neuron at a position, and position of a neuron of an ID.
  *
@@ -273,6 +303,14 @@ inline double nzGanglion::yElem(int i) const { return nzGanglionYElem( this, i )
 inline void nzGanglion::setYElem(int i, double val){ nzGanglionSetYElem( this, i, val ); }
 inline double nzGanglion::targetElem(int i) const { return nzGanglionTargetElem( this, i ); }
 inline void nzGanglion::setTargetElem(int i, double val){ nzGanglionSetTargetElem( this, i, val ); }
+inline double nzGanglion::channelElem1D(int c, int i) const { return nzGanglionChannelElem1D( this, c, i ); }
+inline void nzGanglion::setChannelElem1D(int c, int i, double val){ nzGanglionSetChannelElem1D( this, c, i, val ); }
+inline double nzGanglion::targetChannelElem1D(int c, int i) const { return nzGanglionTargetChannelElem1D( this, c, i ); }
+inline void nzGanglion::setTargetChannelElem1D(int c, int i, double val){ nzGanglionSetTargetChannelElem1D( this, c, i, val ); }
+inline double nzGanglion::channelElem2D(int c, int i, int j) const { return nzGanglionChannelElem2D( this, c, i, j ); }
+inline void nzGanglion::setChannelElem2D(int c, int i, int j, double val){ nzGanglionSetChannelElem2D( this, c, i, j, val ); }
+inline double nzGanglion::targetChannelElem2D(int c, int i, int j) const { return nzGanglionTargetChannelElem2D( this, c, i, j ); }
+inline void nzGanglion::setTargetChannelElem2D(int c, int i, int j, double val){ nzGanglionSetTargetChannelElem2D( this, c, i, j, val ); }
 inline void nzGanglion::initState(){ nzGanglionInitState( this ); }
 inline zTensor nzGanglion::gradY(zTensor view, int shape[], int stride[]) const { return nzGanglionGradY( this, view, shape, stride ); }
 inline bool nzGanglion::disableNeuron(int id){ return nzGanglionDisableNeuron( this, id ); }
@@ -390,6 +428,7 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   nzSynapse *findSynapse(const char *name) const;
   nzGanglion *addGanglion(const char *name, int n, const char *func);
   nzGanglion *addGanglion(const char *name, int n, int spatial_num, const int spatial[], const char *func);
+  nzGanglion *addGanglionConv(const char *name, int n, nzGanglion *src, const int ksize[], const int stride[], const int pad[], const char *func);
   nzGanglion *addInput(const char *name, int n);
   nzGanglion *addInput(const char *name, int n, int spatial_num, const int spatial[]);
   bool setFunc(nzGanglion *g, const char *name, const double *prm);
@@ -601,6 +640,26 @@ __NEUZ_EXPORT bool nzNetSetBias(nzNet *net, nzGanglion *g, bool bias);
  */
 __NEUZ_EXPORT nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
 __NEUZ_EXPORT nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
+
+/*! \brief spatial shape of the result of a convolution, and a ganglion that receives a convolution.
+ *
+ * nzGanglionConvSpatialSize() computes the spatial shape of the result of the convolution of a ganglion
+ * \a src with kernel sizes \a ksize, strides \a stride and zero paddings \a pad (the same as those of
+ * nzNetConnectGangliaConv()), and stores it to \a spatial, which has to have the size of the number of
+ * spatial axes of \a src. The size of each axis is ( l + 2 p - k ) / s + 1 rounded down, where l is the
+ * size of the axis of \a src, and k, s and p are the kernel size, the stride and the padding.
+ * nzNetAddGanglionConv() adds a ganglion named \a name of \a n channels (neurons) with an output function
+ * named \a func to a network \a net, the spatial shape of which is computed by
+ * nzGanglionConvSpatialSize(), and connects \a src to it by a convolution nerve without delay by
+ * nzNetConnectGangliaConv(). The nerve and its synapse have no names.
+ * \return
+ * nzGanglionConvSpatialSize() returns the false value if \a src has no spatial axes or a kernel is
+ * larger than the padded axis. Otherwise, the true value is returned.
+ * nzNetAddGanglionConv() returns a pointer to the new ganglion, or the null pointer if it fails, when
+ * nothing is added to \a net.
+ */
+__NEUZ_EXPORT bool nzGanglionConvSpatialSize(const nzGanglion *src, const int ksize[], const int stride[], const int pad[], int spatial[]);
+__NEUZ_EXPORT nzGanglion *nzNetAddGanglionConv(nzNet *net, const char *name, int n, nzGanglion *src, const int ksize[], const int stride[], const int pad[], const char *func);
 
 /*! \brief delete a nerve and a ganglion from a network.
  *
@@ -943,6 +1002,7 @@ inline nzNerve *nzNet::findNerve(const char *name) const { return nzNetFindNerve
 inline nzSynapse *nzNet::findSynapse(const char *name) const { return nzNetFindSynapse( this, name ); }
 inline nzGanglion *nzNet::addGanglion(const char *name, int n, const char *func){ return nzNetAddGanglion( this, name, n, 0, NULL, func ); }
 inline nzGanglion *nzNet::addGanglion(const char *name, int n, int spatial_num, const int spatial[], const char *func){ return nzNetAddGanglion( this, name, n, spatial_num, spatial, func ); }
+inline nzGanglion *nzNet::addGanglionConv(const char *name, int n, nzGanglion *src, const int ksize[], const int stride[], const int pad[], const char *func){ return nzNetAddGanglionConv( this, name, n, src, ksize, stride, pad, func ); }
 inline nzGanglion *nzNet::addInput(const char *name, int n){ return nzNetAddInput( this, name, n, 0, NULL ); }
 inline nzGanglion *nzNet::addInput(const char *name, int n, int spatial_num, const int spatial[]){ return nzNetAddInput( this, name, n, spatial_num, spatial ); }
 inline bool nzNet::setFunc(nzGanglion *g, const char *name, const double *prm = NULL){ return nzNetSetFunc( this, g, name, prm ); }
@@ -985,6 +1045,7 @@ inline void nzNet::disableFuncGrad(nzGanglion *g){ nzNetGanglionDisableFuncGrad(
 inline int nzNet::chooseMother(const nzGanglion *g) const { return nzNetGanglionChooseMother( this, g ); }
 inline void nzGanglion::resetFuncGrad(){ nzGanglionResetFuncGrad( this ); }
 inline bool nzGanglion::getFuncGrad(zVec v) const { return nzGanglionGetFuncGrad( this, v ); }
+inline bool nzGanglion::convSpatialSize(const int ksize[], const int stride[], const int pad[], int spatial[]) const { return nzGanglionConvSpatialSize( this, ksize, stride, pad, spatial ); }
 inline bool nzNet::reserve(nzGanglion *g, int capacity){ return nzNetGanglionReserve( this, g, capacity ); }
 inline bool nzNet::shrink(nzGanglion *g){ return nzNetGanglionShrink( this, g ); }
 inline bool nzNet::check() const { return nzNetCheck( this ); }

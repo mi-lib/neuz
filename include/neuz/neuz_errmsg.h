@@ -46,6 +46,7 @@
 #define NZ_ERR_ZBD_RECORD          "record not found in neuZ binary file: %s"
 #define NZ_ERR_CONV_SHAPE          "shape of %s does not match the convolution of %s"
 #define NZ_ERR_CONV_SPATIAL        "convolution needs spatial axes: %s"
+#define NZ_ERR_CONV_KERNEL         "kernel of size %d is larger than the padded axis %d of %s"
 #define NZ_ERR_TOO_MANY_STATES     "dynamics %s has too many internal states"
 #define NZ_ERR_INVALID_DROPOUT     "invalid rate of dropout %g"
 #define NZ_ERR_UNKNOWN_DROPOUT_UNIT "unknown unit of dropout: %s"

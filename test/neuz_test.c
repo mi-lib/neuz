@@ -1128,6 +1128,66 @@ void assert_bias(void)
 
 /* convolution */
 
+/* spatial shape of a convolution and elements of ganglia with channels */
+
+void assert_conv_size(void)
+{
+  nzNet *net;
+  nzGanglion *s1, *s2, *h, *g;
+  nzNerve *nerve;
+  int len = 24, img[] = { 28, 20 }, sp[2], k3 = 3, k4 = 4, s = 2, p = 1, k27 = 27;
+  int k2[] = { 5, 3 }, s2d[] = { 2, 1 }, p2d[] = { 0, 1 }, x, y, c, num;
+  bool result;
+
+  net = net_alloc( "conv_size" );
+  s1 = nzNetAddInput( net, "signal", 2, 1, &len );
+  s2 = nzNetAddInput( net, "image", 3, 2, img );
+  h = nzNetAddGanglion( net, "h", 4, 0, NULL, "tanh" );
+  result =
+    nzGanglionConvSpatialSize( s1, &k3, NULL, NULL, sp ) && sp[0] == 22 &&
+    nzGanglionConvSpatialSize( s1, &k4, &s, NULL, sp ) && sp[0] == 11 &&
+    nzGanglionConvSpatialSize( s1, &k3, &s, &p, sp ) && sp[0] == 12 &&
+    nzGanglionConvSpatialSize( s1, NULL, NULL, NULL, sp ) && sp[0] == 24 &&
+    nzGanglionConvSpatialSize( s2, k2, s2d, p2d, sp ) && sp[0] == 12 && sp[1] == 20;
+  eprintf( "(error messages are expected)\n" );
+  result = result && !nzGanglionConvSpatialSize( s1, &k27, NULL, &p, sp ) && !nzGanglionConvSpatialSize( h, &k3, NULL, NULL, sp );
+  zAssert( nzGanglionConvSpatialSize, result );
+  /* a ganglion that receives a convolution */
+  g = nzNetAddGanglionConv( net, "c2", 5, s2, k2, s2d, p2d, "relu" );
+  nerve = io_find_nerve( net, "image", "c2" );
+  result = g && nzGanglionNeuronNum(g) == 5 && nzGanglionRank(g) == 3 &&
+    zTensorShape(nzGanglionY(g),1) == 12 && zTensorShape(nzGanglionY(g),2) == 20 && nzGanglionBias(g) &&
+    nerve && nerve->type == NZ_NERVE_CONV && nerve->delay == 0 && nerve->ksize[0] == 5 && nerve->ksize[1] == 3 &&
+    nerve->stride[0] == 2 && nerve->pad[1] == 1 && !zNamePtr(nerve) && !zNamePtr(nerve->syn) && nzNetCheck( net );
+  num = nzNetGanglionNum( net );
+  eprintf( "(error messages are expected)\n" );
+  result = result && !nzNetAddGanglionConv( net, "c3", 2, s1, &k27, NULL, NULL, "relu" ) &&
+    !nzNetAddGanglionConv( net, "c3", 2, h, &k3, NULL, NULL, "relu" ) &&
+    !nzNetAddGanglionConv( net, "c2", 2, s1, &k3, NULL, NULL, "relu" ) && /* duplicate name */
+    nzNetGanglionNum( net ) == num && nzNetCheck( net );
+  zAssert( nzNetAddGanglionConv, result );
+  /* elements of ganglia with channels */
+  for( c=0; c<2; c++ )
+    for( x=0; x<24; x++ ) nzGanglionSetChannelElem1D( s1, c, x, 100*c + x );
+  for( c=0; c<3; c++ )
+    for( x=0; x<28; x++ )
+      for( y=0; y<20; y++ ) nzGanglionSetChannelElem2D( s2, c, x, y, 10000*c + 100*x + y );
+  result = nzGanglionY(s1)->buf[1*24+7] == 107 && nzGanglionChannelElem1D( s1, 1, 7 ) == 107 &&
+    nzGanglionY(s2)->buf[2*560+13*20+9] == 21309 && nzGanglionChannelElem2D( s2, 2, 13, 9 ) == 21309;
+  nzNetSetLoss( net, g, "squared", NULL );
+  nzGanglionSetTargetChannelElem2D( g, 4, 11, 19, 0.5 );
+  result = result && nzGanglionTarget(g)->buf[4*240+11*20+19] == 0.5 && nzGanglionTargetChannelElem2D( g, 4, 11, 19 ) == 0.5;
+  net_free( net );
+  net = net_alloc( "conv_size1d" );
+  s1 = nzNetAddInput( net, "signal", 1, 1, &len );
+  g = nzNetAddGanglionConv( net, "c", 3, s1, &k3, NULL, NULL, "identity" );
+  nzNetSetLoss( net, g, "squared", NULL );
+  nzGanglionSetTargetChannelElem1D( g, 2, 21, -1.5 );
+  result = result && nzGanglionTarget(g)->buf[2*22+21] == -1.5 && nzGanglionTargetChannelElem1D( g, 2, 21 ) == -1.5;
+  zAssert( nzGanglionChannelElem1D + nzGanglionChannelElem2D, result );
+  net_free( net );
+}
+
 void assert_gradcheck_conv(void)
 {
   nzNet *net;
@@ -1678,6 +1738,7 @@ int main(int argc, char *argv[])
   assert_init();
   assert_bias();
   assert_gradcheck_conv();
+  assert_conv_size();
   assert_jacobian();
   assert_tbptt();
   assert_opt();
