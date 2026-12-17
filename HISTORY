@@ -1,3 +1,4 @@
+2026.12.17. Added hh_fhn_test, a comparison of the responses of the Hodgkin-Huxley model and the FitzHugh-Nagumo model to step currents, constant currents (f-I curves) and a hyperpolarizing current (anode break excitation). [example]
 2026.12.17. Added mnist_test, a convolutional network that classifies the MNIST database given as the four IDX files by the command line arguments. [example]
 2026.12.17. Removed _wsp_off of nzNerve. [neuz_nerve, neuz_net]
 2026.12.17. Made assert_jacobian_attention compare the Jacobian with the central difference instead of the forward difference, the truncation error of which failed the test for about one in three runs. [test]
