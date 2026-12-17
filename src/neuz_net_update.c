@@ -25,6 +25,7 @@ void _nzGanglionComputeContrib(nzGanglion *g, int k)
   for( j=0, i=0; i<g->_in_num; i++ ){
     nerve = g->_in[i];
     if( _nzNerveIsBias( nerve ) ) continue;
+    _nzNerveSetModAt( nerve, k );
     if( k == 0 )
       _nzNerveForward( nerve, _nzNerveSrcY( nerve ), _nzGanglionContrib( g, j ) );
     else
@@ -40,8 +41,10 @@ void _nzGanglionInputSum(nzGanglion *g)
   int i;
 
   zTensorZero( g->z );
-  for( i=0; i<g->_in_num; i++ )
+  for( i=0; i<g->_in_num; i++ ){
+    _nzNerveSetModAt( g->_in[i], 0 );
     _nzNerveForward( g->_in[i], _nzNerveSrcY( g->_in[i] ), g->z->buf );
+  }
 }
 
 /* inputs of a ganglion as the combination of the contributions of the incoming nerves except the bias,
@@ -148,17 +151,29 @@ void nzNetUpdate(nzNet *net)
 /* Jacobian matrix
  * ********************************************************** */
 
-/* tangent of the inputs of a ganglion as the sum of the contributions of the nerves without delay. */
+/* tangent of the contribution of a nerve from the tangents of the outputs of the source (only without
+ * delay) and of the modulator, evaluated after the history is updated. */
+static void _nzNerveJVP(nzNerve *nerve, double *dz)
+{
+  if( nerve->delay == 0 ){
+    _nzNerveSetModAt( nerve, 1 );
+    _nzNerveForward( nerve, nerve->src->_dy->buf, dz );
+  }
+  if( nerve->mod ){
+    _nzNerveSetMod( nerve, nerve->mod->_dy->buf, NULL );
+    _nzNerveForward( nerve, _nzRingSlot( &nerve->src->_yh, nerve->delay ), dz );
+  }
+}
+
+#define _nzNerveHasJVP(nerve) ( (nerve)->delay == 0 || (nerve)->mod )
+
+/* tangent of the inputs of a ganglion as the sum of the contributions of the nerves. */
 void _nzGanglionJVPInSum(nzGanglion *g)
 {
-  nzNerve *nerve;
   int k;
 
   zTensorZero( g->_gz );
-  for( k=0; k<g->_in_num; k++ ){
-    nerve = g->_in[k];
-    if( nerve->delay == 0 ) _nzNerveForward( nerve, nerve->src->_dy->buf, g->_gz->buf );
-  }
+  for( k=0; k<g->_in_num; k++ ) _nzNerveJVP( g->_in[k], g->_gz->buf );
 }
 
 /* tangent of the inputs of a ganglion with a combination of the contributions of the nerves, where the
@@ -176,9 +191,9 @@ void _nzGanglionJVPInCombine(nzGanglion *g)
   for( j=0, i=0; i<g->_in_num; i++ ){
     nerve = g->_in[i];
     if( _nzNerveIsBias( nerve ) ) continue;
-    if( nerve->delay == 0 ){
+    if( _nzNerveHasJVP( nerve ) ){
       memset( dc, 0, sizeof(double) * g->_c->stride[0] );
-      _nzNerveForward( nerve, nerve->src->_dy->buf, dc );
+      _nzNerveJVP( nerve, dc );
       for( r=0; r<zTensorRowNum( g->z ); r++ ){
         off = zTensorRowBufNC( g->z, r ) - g->z->buf;
         for( k=0; k<g->_c_num; k++ ) g->_cp[k] = _nzGanglionContrib( g, k ) + off;

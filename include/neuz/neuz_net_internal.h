@@ -32,8 +32,11 @@ bool _nzNetPrepare(nzNet *net);
 
 /* add a ganglion, a nerve, a bias or a synapse without preparing the network. */
 nzGanglion *_nzNetAddGanglion(nzNet *net, const char *name, int type, int n, int spatial_num, const int spatial[], const char *func);
-nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname);
-nzNerve *_nzNetAddBias(nzNet *net, nzGanglion *g, const char *synname);
+/* check if a network can be written to a file (modulated nerves are not supported yet). */
+bool _nzNetIsWritable(const nzNet *net);
+
+nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname);
+nzNerve *_nzNetAddBias(nzNet *net, nzGanglion *g, bool spatial, const char *synname);
 bool _nzNetAddSynapse(nzNet *net, nzSynapse *syn);
 
 /* RLS learner of a ganglion with incoming nerves */

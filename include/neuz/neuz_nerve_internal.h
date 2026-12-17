@@ -24,6 +24,13 @@ __BEGIN_DECLS
 /* check if a nerve is the bias of its destination ganglion. */
 #define _nzNerveIsBias(nerve) ( (nerve)->src->type == NZ_GANGLION_CONST )
 
+/* set the outputs of the modulator and their adjoint used by the kernels of a modulated nerve. */
+#define _nzNerveSetMod(nerve,ym,gym) do{ (nerve)->_ym = (ym); (nerve)->_gym = (gym); } while(0)
+
+/* set the outputs of the modulator of a nerve (if any) k steps before the current time without the
+ * adjoint (k = 0 before the history is updated, and k >= 1 after it). */
+void _nzNerveSetModAt(nzNerve *nerve, int k);
+
 /* free a nerve. */
 void _nzNerveFree(nzNerve *nerve);
 

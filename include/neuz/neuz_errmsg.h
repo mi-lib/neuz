@@ -67,6 +67,11 @@
 #define NZ_ERR_PICK_GANGLION       "%s is not a ganglion of the network to be picked"
 #define NZ_ERR_PICK_BIAS           "the constant ganglion %s cannot be an end of a picked network"
 #define NZ_ERR_PICK_NO_OUTPUT      "no output ganglion is given to pick a network"
+#define NZ_ERR_BIAS_SPATIAL        "ganglion %s without spatial axes cannot have a spatial bias"
+#define NZ_ERR_BIAS_SHARED         "the bias of ganglion %s is shared, and cannot be converted"
+#define NZ_ERR_MOD_SHAPE           "inconsistent shapes of ganglia %s, %s and the modulator %s of a modulated nerve"
+#define NZ_ERR_MOD_RESTRUCT        "neurons of ganglion %s connected by a modulated nerve cannot be inserted or deleted"
+#define NZ_ERR_MOD_IO              "a modulated nerve %s<-%s cannot be written yet"
 
 /* warning messages */
 

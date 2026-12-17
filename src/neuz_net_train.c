@@ -36,6 +36,9 @@ static bool _nzNerveBackwardAt(nzNerve *nerve, const double *gz, int k, int kmax
   if( k + d >= zTensorRingLen( &nerve->src->_yh ) ) return false;
   gw = accumulate && _nzSynapseIsTrainable( nerve->syn ) && !nerve->syn->_rls ? nerve->syn->g->buf : NULL;
   gys = k + d < kmax && nerve->src->type != NZ_GANGLION_CONST ? _nzRingSlot( &nerve->src->_gyh, k+d ) : NULL;
+  if( nerve->mod ){ /* the modulator is used without delay */
+    _nzNerveSetMod( nerve, _nzRingSlot( &nerve->mod->_yh, k ), _nzRingSlot( &nerve->mod->_gyh, k ) );
+  } else
   if( !gw && !gys ) return false;
   _nzNerveBackward( nerve, gz, _nzRingSlot( &nerve->src->_yh, k+d ), gw, gys );
   return true;

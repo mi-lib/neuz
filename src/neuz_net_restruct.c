@@ -129,6 +129,7 @@ bool nzNetGanglionReserve(nzNet *net, nzGanglion *g, int capacity)
   if( !_nzGanglionReserveTensors( g, capacity ) ) return false;
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
+    if( nerve->mod ) continue; /* the scalar weight of a modulated nerve */
     if( nerve->dst == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,true), capacity ) ) return false );
     if( nerve->src == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,false), capacity ) ) return false );
   }
@@ -171,6 +172,7 @@ bool nzNetGanglionShrink(nzNet *net, nzGanglion *g)
   /* synapses keep the capacity of the axis of the other ganglion */
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
+    if( nerve->mod ) continue; /* the scalar weight of a modulated nerve */
     if( nerve->dst == g && nerve->src == g ){
       _nzSynapseForEachTensor( nerve->syn, t, if( !_nzTensorShrinkKeep( t, -1, 0 ) ) return false );
     } else
@@ -250,11 +252,13 @@ static void _nzNetMarkCoupledGanglia(nzNet *net, nzGanglion *g)
     for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
     for( i=0; i<net->nerve_num; i++ ){
       nerve = net->nerve[i];
+      if( nerve->mod ) continue; /* rejected by _nzNetCoupledGangliaAreValid() */
       if( nerve->dst->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,true);
       if( nerve->src->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,false);
     }
     for( changed=false, i=0; i<net->nerve_num; i++ ){
       nerve = net->nerve[i];
+      if( nerve->mod ) continue;
       if( !nerve->dst->_mark && ( nerve->syn->_mark & ( 1 << _nzNerveAxis(nerve,true) ) ) ){
         nerve->dst->_mark = 1;
         changed = true;
@@ -267,9 +271,10 @@ static void _nzNetMarkCoupledGanglia(nzNet *net, nzGanglion *g)
   } while( changed );
 }
 
-/* check if no marked ganglion is the constant ganglion. */
+/* check if no marked ganglion is the constant ganglion or connected by a modulated nerve. */
 static bool _nzNetCoupledGangliaAreValid(const nzNet *net)
 {
+  nzNerve *nerve;
   int i;
 
   for( i=0; i<net->ganglion_num; i++ )
@@ -277,6 +282,13 @@ static bool _nzNetCoupledGangliaAreValid(const nzNet *net)
       ZRUNERROR( NZ_ERR_RESERVED_NAME, zName(net->ganglion[i]) );
       return false;
     }
+  for( i=0; i<net->nerve_num; i++ ){
+    if( !( nerve = net->nerve[i] )->mod ) continue;
+    if( nerve->src->_mark || nerve->dst->_mark || nerve->mod->_mark ){
+      ZRUNERROR( NZ_ERR_MOD_RESTRUCT, zName( nerve->src->_mark ? nerve->src : nerve->dst->_mark ? nerve->dst : nerve->mod ) );
+      return false;
+    }
+  }
   return true;
 }
 
@@ -561,6 +573,7 @@ int nzNetGanglionDivideNeuron(nzNet *net, nzGanglion *g, int id)
     return -1;
   }
   _nzNetMarkCoupledGanglia( net, g );
+  if( !_nzNetCoupledGangliaAreValid( net ) ) return -1;
   for( i=0; i<net->ganglion_num; i++ ){
     h = net->ganglion[i];
     if( h->_mark && ( nzGanglionIsSource( h ) || nzGanglionHasLoss( h ) ) ){
@@ -640,7 +653,7 @@ int nzNetGanglionChooseMother(const nzNet *net, const nzGanglion *g)
     for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
     for( s=0, i=0; i<net->nerve_num; i++ ){
       nerve = net->nerve[i];
-      if( nerve->src != g || ( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,false) ) ) ) ) continue;
+      if( nerve->src != g || nerve->mod || ( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,false) ) ) ) ) continue;
       s += _nzTensorSliceSqrNorm( nerve->syn->w, a, j );
       nerve->syn->_mark |= 1 << a;
     }

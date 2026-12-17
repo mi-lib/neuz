@@ -45,6 +45,10 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzFuncCom ){
  * nz_func_leakyrelu: y = z for z >= 0, and a z otherwise, where a is a parameter (0.01 by default).
  * nz_func_softplus: y = log( 1 + exp(z) ).
  * nz_func_softmax: y_i = exp(z_i) / sum_j exp(z_j) over the neurons at each spatial position.
+ * nz_func_layernorm: y_i = ( z_i - m ) / sqrt( v + e ) over the neurons at each spatial position, where
+ * m and v are the mean and the variance of z, and e is a parameter (1e-5 by default). The gain and the
+ * offset of the layer normalization are given by a one-to-one nerve and a bias of the destination.
+ *  J. L. Ba, J. R. Kiros and G. E. Hinton, Layer normalization, arXiv:1607.06450, 2016.
  */
 __NEUZ_EXPORT const nzFuncCom nz_func_identity;
 __NEUZ_EXPORT const nzFuncCom nz_func_sigmoid;
@@ -53,6 +57,7 @@ __NEUZ_EXPORT const nzFuncCom nz_func_relu;
 __NEUZ_EXPORT const nzFuncCom nz_func_leakyrelu;
 __NEUZ_EXPORT const nzFuncCom nz_func_softplus;
 __NEUZ_EXPORT const nzFuncCom nz_func_softmax;
+__NEUZ_EXPORT const nzFuncCom nz_func_layernorm;
 
 /*! \brief find a built-in output function by its name.
  * \return

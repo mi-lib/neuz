@@ -499,6 +499,7 @@ static void *_nzGanglionBiasFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   _nzZTKData *data = (_nzZTKData *)obj;
 
   if( ZTKValCmp( ztk, "true" ) ) data->bias = 1; else
+  if( ZTKValCmp( ztk, "spatial" ) ) data->bias = 2; else
   if( ZTKValCmp( ztk, "false" ) ) data->bias = 0; else{
     ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_BIAS, data->name );
     return NULL;
@@ -550,6 +551,9 @@ static bool _nzGanglionBiasFPrintZTK(FILE *fp, int i, const void *obj){
     if( g->combine != &nz_combine_sum ) return false; /* default */
     fprintf( fp, "false\n" );
   } else
+  if( nzGanglionBiasIsSpatial( g ) )
+    fprintf( fp, "spatial%s%s\n", zNamePtr(syn) ? " " : "", zNamePtr(syn) ? zNamePtr(syn) : "" );
+  else
   if( zNamePtr(syn) )
     fprintf( fp, "true %s\n", zNamePtr(syn) );
   else
@@ -788,8 +792,8 @@ static void *_nzGanglionTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   data->g = g;
   if( !__nzZTKEvalKey( data, ztk, __ztk_prp_neuz_ganglion_func ) ) return NULL;
   /* a new normal ganglion with the sum has a bias by default, and an existing one is unchanged */
-  if( data->bias < 0 ? data->created && g->type == NZ_GANGLION_NORMAL && g->combine == &nz_combine_sum : data->bias == 1 )
-    return _nzNetAddBias( data->net, g, data->synname[0] ? data->synname : NULL ) ? obj : NULL;
+  if( data->bias < 0 ? data->created && g->type == NZ_GANGLION_NORMAL && g->combine == &nz_combine_sum : data->bias >= 1 )
+    return _nzNetAddBias( data->net, g, data->bias == 2, data->synname[0] ? data->synname : NULL ) ? obj : NULL;
   if( data->bias == 0 && _nzGanglionBiasNerve( g ) ) goto INCONSISTENT; /* nothing is deleted */
   return obj;
  INCONSISTENT:
@@ -1134,7 +1138,7 @@ static void *_nzNerveTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   }
   if( data->ksize && !_nzNerveConvPrmZTK( data, data->src->z->rank - 1 ) ) return NULL;
   return _nzNetConnectGanglia( data->net, data->ncom,
-    data->src, data->dst, data->delay, data->ksize, data->stride, data->pad,
+    data->src, data->dst, NULL, data->delay, data->ksize, data->stride, data->pad,
     syn, data->transpose, name, !syn && data->synname[0] ? data->synname : NULL ) ? obj : NULL;
 }
 
@@ -1202,6 +1206,7 @@ static bool _nzNetFitSynapseCapacity(nzNet *net)
 
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
+    if( nerve->mod ) continue; /* the scalar weight of a modulated nerve */
     t[0] = nerve->syn->w; t[1] = nerve->syn->g; t[2] = nerve->syn->m; t[3] = nerve->syn->v;
     ad = _nzNerveAxis( nerve, true );
     as = _nzNerveAxis( nerve, false );
@@ -1264,6 +1269,7 @@ void nzNetFPrintZTK(FILE *fp, const nzNet *net, int flags)
   size_t prpnum;
   int i, n;
 
+  if( !_nzNetIsWritable( net ) ) return;
   prpnum = _ZTKPrpNum( __ztk_prp_tag_neuz_fprint );
   if( !( prp = ZTKPrpDup( __ztk_prp_tag_neuz_fprint, prpnum ) ) ){
     ZALLOCERROR();
@@ -1286,6 +1292,7 @@ bool nzNetWriteZTK(const nzNet *net, const char *filename, int flags)
 {
   FILE *fp;
 
+  if( !_nzNetIsWritable( net ) ) return false;
   if( !( fp = fopen( filename, "w" ) ) ){
     ZOPENERROR( filename );
     return false;

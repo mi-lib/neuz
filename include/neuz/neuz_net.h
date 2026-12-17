@@ -86,11 +86,13 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   bool freezeSynapse(nzSynapse *syn);
   bool setDropout(nzGanglion *g, double p, int unit);
   bool setBias(nzGanglion *g, bool bias);
+  bool setBiasSpatial(nzGanglion *g, bool spatial);
   void enableDropout();
   void disableDropout();
   nzNerve *connectGanglia(nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
   nzNerve *connectGangliaConv(nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
   nzNerve *connectGangliaElem(nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, const char *name, const char *synname);
+  nzNerve *connectGangliaMod(nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
   bool deleteNerve(nzNerve *nerve);
   bool deleteGanglion(nzGanglion *g);
   bool setDT(double dt);
@@ -279,11 +281,21 @@ __NEUZ_EXPORT bool nzNetSetDropout(nzNet *net, nzGanglion *g, double p, int unit
  * has the shape (neurons of \a g, 1) and is initialized to zero. It adds the same value to all spatial
  * positions of a neuron, namely, a bias of a channel of a convolution layer. Only a normal ganglion can
  * have a bias, which it has by default.
- * nzNetSetBias() allocates memory, and fails while the capacity of \a net is locked.
+ * nzNetSetBiasSpatial() makes the bias of a ganglion \a g with spatial axes have different values at
+ * spatial positions if \a spatial is true (e.g. a learned position embedding of a vision transformer),
+ * or the same values otherwise. The synapse of such a bias has the shape (neurons of \a g, 1, spatial
+ * axes of \a g...) (see nz_nerve_spread). A bias initialized to zero is given if \a g has none. A bias
+ * of the other kind is converted to a new synapse of the same name and rate scale, to which the shared
+ * value is copied at all positions, or the mean over positions is given. A shared synapse of biases
+ * cannot be converted.
+ * nzNetSetBias() and nzNetSetBiasSpatial() allocate memory, and fail while the capacity of \a net is
+ * locked.
  * \return
- * nzNetSetBias() returns the true value if it succeeds, or the false value otherwise.
+ * nzNetSetBias() and nzNetSetBiasSpatial() return the true value if they succeed, or the false value
+ * otherwise.
  */
 __NEUZ_EXPORT bool nzNetSetBias(nzNet *net, nzGanglion *g, bool bias);
+__NEUZ_EXPORT bool nzNetSetBiasSpatial(nzNet *net, nzGanglion *g, bool spatial);
 #define nzNetEnableDropout(net)  ( (net)->trainer.dropout = true )
 #define nzNetDisableDropout(net) ( (net)->trainer.dropout = false )
 
@@ -302,16 +314,20 @@ __NEUZ_EXPORT bool nzNetSetBias(nzNet *net, nzGanglion *g, bool bias);
  * The spatial shape of \a dst has to be that of the result of the convolution.
  * nzNetConnectGangliaElem() adds a one-to-one nerve between ganglia of the same shape, the weights of a
  * new synapse of which are initialized to one (see nz_nerve_elem).
+ * nzNetConnectGangliaMod() adds a modulated nerve from \a src to \a dst, the weights of which are the
+ * outputs of a ganglion \a mod without delay (transposed if \a transpose is true) multiplied by the
+ * scalar weight of a synapse initialized to one (see nz_nerve_mod).
  * \a name is the name of the nerve (the null pointer for no name).
  * They allocate memory, and fail if the nerve makes an algebraic loop or while the capacity of \a net is
  * locked.
  * \return
- * nzNetConnectGanglia(), nzNetConnectGangliaConv() and nzNetConnectGangliaElem() return a pointer to the
- * new nerve, or the null pointer if they fail.
+ * nzNetConnectGanglia(), nzNetConnectGangliaConv(), nzNetConnectGangliaElem() and
+ * nzNetConnectGangliaMod() return a pointer to the new nerve, or the null pointer if they fail.
  */
 __NEUZ_EXPORT nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
 __NEUZ_EXPORT nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
 __NEUZ_EXPORT nzNerve *nzNetConnectGangliaElem(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, const char *name, const char *synname);
+__NEUZ_EXPORT nzNerve *nzNetConnectGangliaMod(nzNet *net, nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
 
 /*! \brief add a ganglion that receives a convolution.
  *
@@ -604,7 +620,8 @@ __NEUZ_EXPORT bool nzNetGradCheck(nzNet *net, int step, void (* set)(nzNet*, int
  * nerve of the same name (a nerve without a name is identified by the source, the destination and the
  * delay) replace the values, and the others are added. Nothing can be deleted by overriding.
  * A normal ganglion has a bias unless the key "bias" of [neuz::ganglion] is false. The key can also give
- * the name of the synapse of the bias, as "bias: true name". [neuz::nerve] cannot have the constant
+ * the name of the synapse of the bias, as "bias: true name". "bias: spatial" gives a bias of different
+ * values at spatial positions (see nzNetSetBiasSpatial()). [neuz::nerve] cannot have the constant
  * ganglion for biases as the source.
  *
  * nzNetFromZTK() creates a network \a net from a ZTK format processor \a ztk. \a dir is the directory
@@ -686,10 +703,12 @@ inline bool nzNet::setSynapseRateScale(nzSynapse *syn, double r){ return nzNetSe
 inline bool nzNet::freezeSynapse(nzSynapse *syn){ return nzNetFreezeSynapse( this, syn ); }
 inline bool nzNet::setDropout(nzGanglion *g, double p, int unit){ return nzNetSetDropout( this, g, p, unit ); }
 inline bool nzNet::setBias(nzGanglion *g, bool bias){ return nzNetSetBias( this, g, bias ); }
+inline bool nzNet::setBiasSpatial(nzGanglion *g, bool spatial){ return nzNetSetBiasSpatial( this, g, spatial ); }
 inline void nzNet::enableDropout(){ nzNetEnableDropout( this ); }
 inline void nzNet::disableDropout(){ nzNetDisableDropout( this ); }
 inline nzNerve *nzNet::connectGanglia(nzGanglion *src, nzGanglion *dst, int delay = 0, nzSynapse *syn = NULL, bool transpose = false, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGanglia( this, src, dst, delay, syn, transpose, name, synname ); }
 inline nzNerve *nzNet::connectGangliaElem(nzGanglion *src, nzGanglion *dst, int delay = 0, nzSynapse *syn = NULL, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaElem( this, src, dst, delay, syn, name, synname ); }
+inline nzNerve *nzNet::connectGangliaMod(nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay = 0, nzSynapse *syn = NULL, bool transpose = false, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaMod( this, src, dst, mod, delay, syn, transpose, name, synname ); }
 inline nzNerve *nzNet::connectGangliaConv(nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[] = NULL, const int pad[] = NULL, nzSynapse *syn = NULL, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaConv( this, src, dst, delay, ksize, stride, pad, syn, name, synname ); }
 inline bool nzNet::deleteNerve(nzNerve *nerve){ return nzNetDeleteNerve( this, nerve ); }
 inline bool nzNet::deleteGanglion(nzGanglion *g){ return nzNetDeleteGanglion( this, g ); }

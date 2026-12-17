@@ -652,8 +652,259 @@ const nzNerveCom nz_nerve_elem = {
 };
 
 /* ********************************************************** */
+/* spread nerve
+ * ********************************************************** */
+
+/* forward kernel of a spread nerve. */
+static void _nzNerveSpreadForward(const nzNerve *nerve, const double *ysrc, double *zdst)
+{
+  const nzGanglion *dst = nerve->dst;
+  const zTensorStruct *w = nerve->syn->w;
+  int nd, ns, nss, nsd, i, j, p;
+  const double *wb;
+  double yj;
+
+  nd = nzGanglionNeuronNum( dst );
+  ns = nzGanglionNeuronNum( nerve->src );
+  nsd = _nzGanglionNS( dst );
+  nss = _nzGanglionNS( nerve->src );
+  for( i=0; i<nd; i++ )
+    for( j=0; j<ns; j++ ){
+      if( ( yj = ysrc[j*nss] ) == 0 ) continue;
+      wb = w->buf + i*w->stride[0] + j*w->stride[1];
+      for( p=0; p<dst->_sp_num; p++ ) zdst[i*nsd+dst->_sp_off[p]] += wb[nerve->_wsp_off[p]] * yj;
+    }
+}
+
+/* backward kernel of a spread nerve. */
+static void _nzNerveSpreadBackward(const nzNerve *nerve, const double *gz, const double *ysrc, double *gw, double *gysrc)
+{
+  const nzGanglion *dst = nerve->dst;
+  const zTensorStruct *w = nerve->syn->w;
+  int nd, ns, nss, nsd, i, j, p, wi, doff;
+
+  nd = nzGanglionNeuronNum( dst );
+  ns = nzGanglionNeuronNum( nerve->src );
+  nsd = _nzGanglionNS( dst );
+  nss = _nzGanglionNS( nerve->src );
+  for( i=0; i<nd; i++ )
+    for( j=0; j<ns; j++ )
+      for( p=0; p<dst->_sp_num; p++ ){
+        doff = i*nsd + dst->_sp_off[p];
+        wi = i*w->stride[0] + j*w->stride[1] + nerve->_wsp_off[p];
+        if( gw ) gw[wi] += gz[doff] * ysrc[j*nss];
+        if( gysrc ) gysrc[j*nss] += w->buf[wi] * gz[doff];
+      }
+}
+
+/* the shape and the capacity of the weights of a spread nerve. */
+static bool _nzNerveSpreadShape(const nzNerve *nerve, int *rank, int shape[], int capacity[])
+{
+  const nzGanglion *dst = nerve->dst;
+  int i;
+
+  if( nerve->src->z->rank != 1 || dst->z->rank == 1 ){
+    ZRUNERROR( NZ_ERR_SHAPE_MISMATCH, zName(nerve->src), zName(dst) );
+    return false;
+  }
+  shape[0] = nzGanglionNeuronNum(dst);         capacity[0] = nzGanglionNeuronCapacity(dst);
+  shape[1] = nzGanglionNeuronNum(nerve->src);  capacity[1] = nzGanglionNeuronCapacity(nerve->src);
+  for( i=1; i<dst->z->rank; i++ ) shape[i+1] = capacity[i+1] = dst->z->shape[i];
+  *rank = dst->z->rank + 1;
+  return true;
+}
+
+/* check if the weights of a spread nerve have the expected shape. */
+static bool _nzNerveSpreadCheck(const nzNerve *nerve)
+{
+  const zTensorStruct *w = nerve->syn->w, *dz = nerve->dst->z;
+  int i;
+
+  if( nerve->src->z->rank != 1 || w->rank != dz->rank + 1 ) return false;
+  for( i=1; i<dz->rank; i++ )
+    if( w->shape[i+1] != dz->shape[i] ) return false;
+  return w->shape[0] == dz->shape[0] && w->shape[1] == nerve->src->z->shape[0];
+}
+
+static int _nzNerveSpreadFanIn(const nzNerve *nerve)
+{
+  return nzGanglionNeuronNum( nerve->src );
+}
+
+/* choose the kernels of a spread nerve, and prepare the offsets of spatial positions of weights. */
+static bool _nzNerveSpreadPrepare(nzNerve *nerve)
+{
+  const nzGanglion *dst = nerve->dst;
+  zTensor w;
+  int p, q, a, off, nsp;
+
+  if( !nerve->_wsp_off && !( nerve->_wsp_off = zAlloc( int, dst->_sp_num ) ) ){
+    ZALLOCERROR();
+    return false;
+  }
+  w = nerve->syn->w;
+  nsp = dst->z->rank - 1;
+  for( p=0; p<dst->_sp_num; p++ ){
+    for( off=0, q=p, a=nsp-1; a>=0; a-- ){
+      off += ( q % w->shape[a+2] ) * w->stride[a+2];
+      q /= w->shape[a+2];
+    }
+    nerve->_wsp_off[p] = off;
+  }
+  nerve->_forward = _nzNerveSpreadForward;
+  nerve->_backward = _nzNerveSpreadBackward;
+  return true;
+}
+
+/* number of multiply-adds of a spread nerve. */
+static double _nzNerveSpreadCost(const nzNerve *nerve)
+{
+  return (double)nzGanglionNeuronNum( nerve->dst ) * nzGanglionNeuronNum( nerve->src ) * nerve->dst->_sp_num;
+}
+
+const nzNerveCom nz_nerve_spread = {
+  "spread",
+  _nzNerveSpreadShape, _nzNerveSpreadCheck, _nzNerveAxisDefault, _nzNerveSpreadFanIn, _nzNerveFanOutKernel,
+  _nzNerveInitRandom, _nzNerveInitRowRandom, _nzNerveSpreadPrepare, _nzNerveSpreadCost,
+};
+
+/* ********************************************************** */
+/* modulated nerve
+ * ********************************************************** */
+
+/* offset of the (i,j) element of the weights of a modulated nerve in the outputs of the modulator. */
+#define _nzModOff(nerve,nsm,i,j) \
+  ( (nerve)->transpose ? (j)*(nsm)+(nerve)->mod->_sp_off[i] : (i)*(nsm)+(nerve)->mod->_sp_off[j] )
+
+/* forward kernel of a modulated nerve. */
+static void _nzNerveModForward(const nzNerve *nerve, const double *ysrc, double *zdst)
+{
+  const nzGanglion *src = nerve->src, *dst = nerve->dst;
+  const double *ym = nerve->_ym;
+  int nd, ns, nss, nsd, nsm, i, j, p, offd, offs;
+  double w0, s;
+
+  w0 = nerve->syn->w->buf[0];
+  nd = nzGanglionNeuronNum( dst );
+  ns = nzGanglionNeuronNum( src );
+  nsd = _nzGanglionNS( dst );
+  nss = _nzGanglionNS( src );
+  nsm = _nzGanglionNS( nerve->mod );
+  for( p=0; p<dst->_sp_num; p++ ){
+    offd = dst->_sp_off[p];
+    offs = src->_sp_off[p];
+    for( i=0; i<nd; i++ ){
+      for( s=0, j=0; j<ns; j++ ) s += ym[_nzModOff(nerve,nsm,i,j)] * ysrc[j*nss+offs];
+      zdst[i*nsd+offd] += w0 * s;
+    }
+  }
+}
+
+/* backward kernel of a modulated nerve, which also propagates the adjoint to the modulator. */
+static void _nzNerveModBackward(const nzNerve *nerve, const double *gz, const double *ysrc, double *gw, double *gysrc)
+{
+  const nzGanglion *src = nerve->src, *dst = nerve->dst;
+  const double *ym = nerve->_ym;
+  double *gym = nerve->_gym;
+  int nd, ns, nss, nsd, nsm, i, j, p, offd, offs, mo, so;
+  double w0, gzi, g0 = 0;
+
+  w0 = nerve->syn->w->buf[0];
+  nd = nzGanglionNeuronNum( dst );
+  ns = nzGanglionNeuronNum( src );
+  nsd = _nzGanglionNS( dst );
+  nss = _nzGanglionNS( src );
+  nsm = _nzGanglionNS( nerve->mod );
+  for( p=0; p<dst->_sp_num; p++ ){
+    offd = dst->_sp_off[p];
+    offs = src->_sp_off[p];
+    for( i=0; i<nd; i++ ){
+      if( ( gzi = gz[i*nsd+offd] ) == 0 ) continue;
+      for( j=0; j<ns; j++ ){
+        mo = _nzModOff( nerve, nsm, i, j );
+        so = j*nss + offs;
+        g0 += gzi * ym[mo] * ysrc[so];
+        if( gysrc ) gysrc[so] += w0 * ym[mo] * gzi;
+        if( gym ) gym[mo] += w0 * gzi * ysrc[so];
+      }
+    }
+  }
+  if( gw ) gw[0] += g0;
+}
+
+/* check if the ganglia connected by a modulated nerve have consistent shapes. */
+static bool _nzNerveModGangliaAreValid(const nzNerve *nerve)
+{
+  const nzGanglion *mod = nerve->mod;
+  int a, b;
+
+  if( !mod || mod->z->rank < 2 || !_nzGanglionSpatialIsEqual( nerve->src, nerve->dst ) ) return false;
+  a = nzGanglionNeuronNum( mod );
+  b = mod->_sp_num;
+  if( nerve->transpose ) zSwap( int, a, b );
+  return nzGanglionNeuronNum( nerve->dst ) == a && nzGanglionNeuronNum( nerve->src ) == b;
+}
+
+/* the shape of the weight of a modulated nerve (a scalar). */
+static bool _nzNerveModShape(const nzNerve *nerve, int *rank, int shape[], int capacity[])
+{
+  if( !_nzNerveModGangliaAreValid( nerve ) ){
+    ZRUNERROR( NZ_ERR_MOD_SHAPE, zName(nerve->src), zName(nerve->dst), nerve->mod ? zName(nerve->mod) : "(null)" );
+    return false;
+  }
+  *rank = 1;
+  shape[0] = capacity[0] = 1;
+  return true;
+}
+
+/* check if the weight of a modulated nerve has the expected shape. */
+static bool _nzNerveModCheck(const nzNerve *nerve)
+{
+  return nerve->syn->w->rank == 1 && zTensorShape( nerve->syn->w, 0 ) == 1 && _nzNerveModGangliaAreValid( nerve );
+}
+
+/* a modulated nerve has no axis of the weight along neurons. */
+static int _nzNerveModAxis(const nzNerve *nerve, bool dst){ return -1; }
+
+static int _nzNerveModFan(const nzNerve *nerve){ return 1; }
+
+/* the scalar weight of a modulated nerve is initialized to 1. */
+static void _nzNerveModInit(nzNerve *nerve)
+{
+  zTensorSetAll( nerve->syn->w, 1.0 );
+}
+
+static void _nzNerveModInitRow(nzNerve *nerve, int pos){}
+
+static bool _nzNerveModPrepare(nzNerve *nerve)
+{
+  nerve->_forward = _nzNerveModForward;
+  nerve->_backward = _nzNerveModBackward;
+  return true;
+}
+
+/* number of multiply-adds of a modulated nerve. */
+static double _nzNerveModCost(const nzNerve *nerve)
+{
+  return (double)nzGanglionNeuronNum( nerve->dst ) * nzGanglionNeuronNum( nerve->src ) * nerve->dst->_sp_num;
+}
+
+const nzNerveCom nz_nerve_mod = {
+  "mod",
+  _nzNerveModShape, _nzNerveModCheck, _nzNerveModAxis, _nzNerveModFan, _nzNerveModFan,
+  _nzNerveModInit, _nzNerveModInitRow, _nzNerveModPrepare, _nzNerveModCost,
+};
+
+/* ********************************************************** */
 /* nerves entering a ganglion
  * ********************************************************** */
+
+/* set the outputs of the modulator of a nerve k steps before the current time. */
+void _nzNerveSetModAt(nzNerve *nerve, int k)
+{
+  if( !nerve->mod ) return;
+  _nzNerveSetMod( nerve, k == 0 ? nerve->mod->y->buf : _nzRingSlot( &nerve->mod->_yh, k-1 ), NULL );
+}
 
 /* free a nerve. */
 void _nzNerveFree(nzNerve *nerve)
@@ -677,6 +928,14 @@ nzNerve *_nzGanglionBiasNerve(const nzGanglion *g)
   return NULL;
 }
 
+/* check if a ganglion has a bias of different values at spatial positions. */
+bool nzGanglionBiasIsSpatial(const nzGanglion *g)
+{
+  nzNerve *nerve;
+
+  return ( nerve = _nzGanglionBiasNerve( g ) ) && nerve->com == &nz_nerve_spread;
+}
+
 /* the synapse of the bias of a ganglion. */
 nzSynapse *nzGanglionBias(const nzGanglion *g)
 {
@@ -690,7 +949,7 @@ nzSynapse *nzGanglionBias(const nzGanglion *g)
  * ********************************************************** */
 
 static const nzNerveCom *_nz_nerve_list[] = {
-  &nz_nerve_dense, &nz_nerve_conv, &nz_nerve_elem, NULL,
+  &nz_nerve_dense, &nz_nerve_conv, &nz_nerve_elem, &nz_nerve_spread, &nz_nerve_mod, NULL,
 };
 
 /* find a built-in type of nerves by its name. */

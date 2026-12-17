@@ -67,6 +67,54 @@ static void _nzFuncSoftmaxJVP(int n, const double *z, const double *y, const dou
   _nzFuncSoftmaxVJP( n, z, y, dz, dy, s, prm );
 }
 
+/* reciprocal of the standard deviation of neurons regularized by a parameter. */
+static double _nzFuncLayerNormRSD(int n, const double *z, int s, double eps)
+{
+  int i;
+  double mean = 0, var = 0;
+
+  for( i=0; i<n; i++ ) mean += z[i*s];
+  mean /= n;
+  for( i=0; i<n; i++ ) var += zSqr( z[i*s] - mean );
+  return 1.0 / sqrt( var / n + eps );
+}
+
+/* normalization over neurons: y_i = ( z_i - mean(z) ) / sqrt( var(z) + eps ). */
+static void _nzFuncLayerNorm(int n, const double *z, double *y, int s, const double *prm)
+{
+  int i;
+  double mean = 0, r;
+
+  if( n <= 0 ) return;
+  r = _nzFuncLayerNormRSD( n, z, s, prm[0] );
+  for( i=0; i<n; i++ ) mean += z[i*s];
+  mean /= n;
+  for( i=0; i<n; i++ ) y[i*s] = ( z[i*s] - mean ) * r;
+}
+
+/* vector-Jacobian product of the normalization: gz_i = r ( gy_i - mean(gy) - y_i mean(y gy) ), where
+ * r is the reciprocal of the regularized standard deviation (the Jacobian is symmetric). */
+static void _nzFuncLayerNormVJP(int n, const double *z, const double *y, const double *gy, double *gz, int s, const double *prm)
+{
+  int i;
+  double r, m = 0, my = 0;
+
+  if( n <= 0 ) return;
+  r = _nzFuncLayerNormRSD( n, z, s, prm[0] );
+  for( i=0; i<n; i++ ){
+    m += gy[i*s];
+    my += y[i*s] * gy[i*s];
+  }
+  m /= n;
+  my /= n;
+  for( i=0; i<n; i++ ) gz[i*s] = r * ( gy[i*s] - m - y[i*s] * my );
+}
+
+static void _nzFuncLayerNormJVP(int n, const double *z, const double *y, const double *dz, double *dy, int s, const double *prm)
+{
+  _nzFuncLayerNormVJP( n, z, y, dz, dy, s, prm );
+}
+
 #define NZ_FUNC_COM(str,name) { str, 0, { NULL, NULL }, { 0, 0 }, _nzFunc##name, _nzFunc##name##VJP, _nzFunc##name##JVP }
 
 const nzFuncCom nz_func_identity = NZ_FUNC_COM( "identity", Identity );
@@ -77,10 +125,12 @@ const nzFuncCom nz_func_leakyrelu = {
   "leakyrelu", 1, { "slope", NULL }, { 0.01, 0 }, _nzFuncLeakyReLU, _nzFuncLeakyReLUVJP, _nzFuncLeakyReLUJVP };
 const nzFuncCom nz_func_softplus = NZ_FUNC_COM( "softplus", Softplus );
 const nzFuncCom nz_func_softmax  = NZ_FUNC_COM( "softmax", Softmax );
+const nzFuncCom nz_func_layernorm = {
+  "layernorm", 1, { "eps", NULL }, { 1e-5, 0 }, _nzFuncLayerNorm, _nzFuncLayerNormVJP, _nzFuncLayerNormJVP };
 
 static const nzFuncCom *_nz_func_list[] = {
   &nz_func_identity, &nz_func_sigmoid, &nz_func_tanh, &nz_func_relu, &nz_func_leakyrelu,
-  &nz_func_softplus, &nz_func_softmax, NULL,
+  &nz_func_softplus, &nz_func_softmax, &nz_func_layernorm, NULL,
 };
 
 /* find a built-in output function by its name. */

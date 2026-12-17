@@ -140,6 +140,7 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
   bool enableNeuron(int id);
   void renumber(int *map);
   nzSynapse *bias() const;
+  bool biasIsSpatial() const;
   void resetFuncGrad();
   bool getFuncGrad(zVec v) const;
 #endif /* __cplusplus */

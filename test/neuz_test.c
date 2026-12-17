@@ -49,7 +49,7 @@ nzNet *net_clone(const nzNet *src)
 
 void assert_func(void)
 {
-  const char *name[] = { "identity", "sigmoid", "tanh", "relu", "leakyrelu", "softplus", "softmax", NULL };
+  const char *name[] = { "identity", "sigmoid", "tanh", "relu", "leakyrelu", "softplus", "softmax", "layernorm", NULL };
   nzFunc func;
   int i;
   bool result = true;
@@ -2197,6 +2197,257 @@ void assert_gate_struct(void)
   net_free( net );
 }
 
+/* spatial bias */
+
+#define SPBIAS_ZTK1 "neuz_test_spbias1.ztk"
+#define SPBIAS_ZTK2 "neuz_test_spbias2.ztk"
+#define SPBIAS_ZBD  "neuz_test_spbias.zbd"
+
+/* a network of an input of 2 channels on 3x2 positions, a hidden ganglion with a spatial bias, and an
+ * output ganglion. */
+nzNet *spbias_net(void)
+{
+  nzNet *net;
+  nzGanglion *x, *h, *out;
+  int sp[] = { 3, 2 };
+
+  net = net_alloc( "spbias" );
+  x = nzNetAddInput( net, "in", 2, 2, sp );
+  h = nzNetAddGanglion( net, "h", 3, 2, sp, "tanh" );
+  out = nzNetAddGanglion( net, "out", 2, 2, sp, "identity" );
+  nzNetConnectGanglia( net, x, h, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, out, 0, NULL, false, NULL, NULL );
+  nzNetSetBiasSpatial( net, h, true );
+  nzSynapseInitUniform( nzGanglionBias( h ), -1, 1 );
+  nzNetSetLoss( net, out, "squared", NULL );
+  return net;
+}
+
+/* the outputs of two networks for the same random input. */
+bool spbias_run_cmp(nzNet *n1, nzNet *n2, double tol)
+{
+  nzGanglion *i1, *i2, *o1, *o2;
+  int i;
+
+  i1 = nzNetFindGanglion( n1, "in" ); o1 = nzNetFindGanglion( n1, "out" );
+  i2 = nzNetFindGanglion( n2, "in" ); o2 = nzNetFindGanglion( n2, "out" );
+  for( i=0; i<zTensorElemNum(i1->y); i++ ) i1->y->buf[i] = i2->y->buf[i] = zRandF( -1, 1 );
+  nzNetUpdate( n1 );
+  nzNetUpdate( n2 );
+  for( i=0; i<zTensorElemNum(o1->y); i++ )
+    if( fabs( o1->y->buf[i] - o2->y->buf[i] ) > tol ) return false;
+  return true;
+}
+
+void assert_spbias(void)
+{
+  nzNet *net, *n1, *n2 = NULL;
+  nzGanglion *h;
+  seq_t seq;
+  double err, u[12], y[12];
+  int i;
+  bool result;
+
+  /* gradient */
+  seq_init( &seq );
+  net = spbias_net();
+  seq.in = nzNetFindGanglion( net, "in" );
+  seq.out = nzNetFindGanglion( net, "out" );
+  result = nzGanglionBiasIsSpatial( nzNetFindGanglion( net, "h" ) ) &&
+    zTensorElemNum( nzGanglionBias( nzNetFindGanglion( net, "h" ) )->w ) == 3 * 1 * 3 * 2 &&
+    nzNetGradCheck( net, 3, seq_set, &seq, TOL, &err );
+  zAssert( nzNetSetBiasSpatial + nzNetGradCheck, result );
+  /* rejected for a ganglion without spatial axes */
+  n1 = net_alloc( "flat" );
+  h = nzNetAddGanglion( n1, "h", 2, 0, NULL, "tanh" );
+  zAssert( nzNetSetBiasSpatial (rejected without spatial axes), !nzNetSetBiasSpatial( n1, h, true ) && !nzGanglionBiasIsSpatial( h ) );
+  net_free( n1 );
+  /* conversion: a shared bias is copied to all positions, and the mean is shared */
+  h = nzNetFindGanglion( net, "h" );
+  nzNetSetBiasSpatial( net, h, false );
+  nzSynapseInitUniform( nzGanglionBias( h ), -1, 1 );
+  nzNetRefresh( net );
+  for( i=0; i<12; i++ ) seq.in->y->buf[i] = u[i] = zRandF( -1, 1 );
+  nzNetUpdate( net );
+  memcpy( y, seq.out->y->buf, sizeof(double)*12 );
+  result = nzNetSetBiasSpatial( net, h, true ) && nzGanglionBiasIsSpatial( h );
+  nzNetRefresh( net );
+  memcpy( seq.in->y->buf, u, sizeof(double)*12 );
+  nzNetUpdate( net );
+  for( i=0; i<12; i++ )
+    if( fabs( seq.out->y->buf[i] - y[i] ) > TOL ) result = false;
+  result = result && nzNetSetBiasSpatial( net, h, false ) && !nzGanglionBiasIsSpatial( h );
+  nzNetRefresh( net );
+  memcpy( seq.in->y->buf, u, sizeof(double)*12 );
+  nzNetUpdate( net );
+  for( i=0; i<12; i++ )
+    if( fabs( seq.out->y->buf[i] - y[i] ) > TOL ) result = false;
+  zAssert( nzNetSetBiasSpatial (conversion), result );
+  net_free( net );
+  /* insertion of a neuron */
+  net = spbias_net();
+  h = nzNetFindGanglion( net, "h" );
+  result = nzNetGanglionAddNeuron( net, h ) >= 0 && nzNetCheck( net ) &&
+    zTensorShape( nzGanglionBias( h )->w, 0 ) == 4;
+  zAssert( nzNetGanglionAddNeuron (spatial bias), result );
+  net_free( net );
+  /* I/O */
+  net = spbias_net();
+  nzNetWriteZTK( net, SPBIAS_ZTK1, NZ_SAVE_LEARNING );
+  n1 = net_read_ztk( SPBIAS_ZTK1 );
+  result = n1 && nzNetCheck( n1 ) && nzGanglionBiasIsSpatial( nzNetFindGanglion( n1, "h" ) ) &&
+    !nzGanglionBiasIsSpatial( nzNetFindGanglion( n1, "out" ) ) && spbias_run_cmp( net, n1, 0 );
+  zAssert( nzNetWriteZTK + nzNetReadZTK (spatial bias), result );
+  result = nzNetWriteZBD( net, SPBIAS_ZBD, NZ_SAVE_LEARNING ) && ( n2 = net_read_zbd( SPBIAS_ZBD ) ) &&
+    nzNetWriteZTK( n2, SPBIAS_ZTK2, NZ_SAVE_LEARNING ) && io_file_cmp( SPBIAS_ZTK1, SPBIAS_ZTK2 ) &&
+    spbias_run_cmp( net, n2, 0 );
+  zAssert( nzNetWriteZBD + nzNetReadZBD (spatial bias), result );
+  net_free( n1 );
+  net_free( n2 );
+  net_free( net );
+  remove( SPBIAS_ZTK1 );
+  remove( SPBIAS_ZTK2 );
+  remove( SPBIAS_ZBD );
+}
+
+/* self-attention by modulated nerves */
+
+/* a block of self-attention over L positions of an input of D channels with keys of d dimensions:
+ *   S = softmax( w K^T Q + w' K^T Q(t-1) ),  O = V S,  n = layernorm( W_o O + x ),  out = g n + b,
+ * where Q, K and V are computed from x at each position, and the softmax is over the keys. If prod is
+ * true, O is the product of V S and V instead. */
+nzNet *attention_net(int dim, int d, int len, bool prod)
+{
+  nzNet *net;
+  nzGanglion *x, *q, *k, *v, *s, *o, *n, *out;
+  int sp[1];
+
+  sp[0] = len;
+  net = net_alloc( "attention" );
+  x = nzNetAddInput( net, "in", dim, 1, sp );
+  q = nzNetAddGanglion( net, "q", d, 1, sp, "identity" );
+  k = nzNetAddGanglion( net, "k", d, 1, sp, "identity" );
+  v = nzNetAddGanglion( net, "v", d, 1, sp, "tanh" );
+  s = nzNetAddGanglion( net, "s", len, 1, sp, "softmax" );
+  o = nzNetAddGanglion( net, "o", d, 1, sp, "identity" );
+  n = nzNetAddGanglion( net, "n", dim, 1, sp, "layernorm" );
+  out = nzNetAddGanglion( net, "out", dim, 1, sp, "identity" );
+  nzNetConnectGanglia( net, x, q, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, x, k, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, x, v, 0, NULL, false, NULL, NULL );
+  nzNetSetBias( net, s, false );
+  nzNetSetBias( net, o, false );
+  nzNetSetBias( net, n, false );
+  zTensorSetAll( nzNetConnectGangliaMod( net, q, s, k, 0, NULL, true, NULL, NULL )->syn->w, 1/sqrt(d) );
+  zTensorSetAll( nzNetConnectGangliaMod( net, q, s, k, 1, NULL, true, NULL, NULL )->syn->w, 0.3 );
+  nzNetConnectGangliaMod( net, s, o, v, 0, NULL, false, NULL, NULL );
+  if( prod ){
+    nzNetSetCombine( net, o, "prod" );
+    nzNetConnectGangliaElem( net, v, o, 0, NULL, NULL, NULL );
+  }
+  nzNetConnectGanglia( net, o, n, 0, NULL, false, NULL, NULL );
+  nzNetFreezeSynapse( net, nzNetConnectGangliaElem( net, x, n, 0, NULL, NULL, NULL )->syn ); /* residual */
+  nzNetConnectGangliaElem( net, n, out, 0, NULL, NULL, NULL );
+  nzNetSetLoss( net, out, "squared", NULL );
+  return net;
+}
+
+void assert_gradcheck_attention(void)
+{
+  nzNet *net;
+  seq_t seq;
+  double err;
+  bool result = true;
+  int i;
+
+  for( i=0; i<2; i++ ){
+    seq_init( &seq );
+    net = attention_net( 3, 2, 4, i == 1 );
+    seq.in = nzNetFindGanglion( net, "in" );
+    seq.out = nzNetFindGanglion( net, "out" );
+    nzNetSetBPTT( net, 1, 3 );
+    if( !nzNetGradCheck( net, 4, seq_set, &seq, TOL, &err ) ){
+      eprintf( "  failed: %s (%g)\n", i == 0 ? "sum" : "prod", err );
+      result = false;
+    }
+    net_free( net );
+  }
+  zAssert( nzNetGradCheck (self-attention by modulated nerves and layer normalization), result );
+}
+
+void attention_jacobian_run(nzNet *net, double hist[][12], int nhist, const double u[])
+{
+  nzGanglion *in;
+  int k;
+
+  in = nzNetFindGanglion( net, "in" );
+  nzNetRefresh( net );
+  for( k=0; k<nhist; k++ ){
+    memcpy( zTensorBufNC( nzGanglionY(in) ), hist[k], sizeof(double)*12 );
+    nzNetUpdate( net );
+  }
+  memcpy( zTensorBufNC( nzGanglionY(in) ), u, sizeof(double)*12 );
+  nzNetUpdate( net );
+}
+
+void assert_jacobian_attention(void)
+{
+  nzNet *net;
+  nzGanglion *in, *out;
+  zMat jac;
+  double hist[2][12], u[12], up[12], y0[12], d = 1.0e-6;
+  int i, j, c;
+  bool result = true;
+
+  for( c=0; c<2; c++ ){
+    net = attention_net( 3, 2, 4, c == 1 );
+    in = nzNetFindGanglion( net, "in" );
+    out = nzNetFindGanglion( net, "out" );
+    for( i=0; i<12; i++ ){
+      u[i] = zRandF( -1, 1 );
+      for( j=0; j<2; j++ ) hist[j][i] = zRandF( -1, 1 );
+    }
+    jac = zMatAlloc( 12, 12 );
+    attention_jacobian_run( net, hist, 2, u );
+    memcpy( y0, zTensorBufNC( nzGanglionY(out) ), sizeof(double)*12 );
+    nzNetJacobian( net, in, out, jac );
+    for( i=0; i<12; i++ ){
+      memcpy( up, u, sizeof(double)*12 );
+      up[i] += d;
+      attention_jacobian_run( net, hist, 2, up );
+      for( j=0; j<12; j++ )
+        if( fabs( ( zTensorBufNC( nzGanglionY(out) )[j] - y0[j] ) / d - zMatElemNC(jac,j,i) ) > 1.0e-5 * zMax( 1, fabs( zMatElemNC(jac,j,i) ) ) ) result = false;
+    }
+    zMatFree( jac );
+    net_free( net );
+  }
+  zAssert( nzNetJacobian (self-attention by modulated nerves), result );
+}
+
+void assert_attention_struct(void)
+{
+  nzNet *net;
+  nzGanglion *q, *k, *s;
+  bool result;
+
+  net = attention_net( 3, 2, 4, false );
+  q = nzNetFindGanglion( net, "q" );
+  k = nzNetFindGanglion( net, "k" );
+  s = nzNetFindGanglion( net, "s" );
+  /* the order of evaluation: the modulator precedes the destination */
+  result = k->_order < s->_order && nzNetCheck( net );
+  /* inconsistent shapes are rejected */
+  result = result && !nzNetConnectGangliaMod( net, q, s, k, 0, NULL, false, NULL, NULL ) &&
+    !nzNetConnectGangliaMod( net, q, s, NULL, 0, NULL, true, NULL, NULL );
+  zAssert( nzNetConnectGangliaMod, result );
+  result = nzNetGanglionAddNeuron( net, q ) < 0 && nzNetGanglionAddNeuron( net, k ) < 0 &&
+    nzNetGanglionAddNeuron( net, s ) < 0 && !nzNetDeleteGanglion( net, k ) &&
+    nzNetGanglionAddNeuron( net, nzNetFindGanglion( net, "out" ) ) >= 0;
+  zAssert( nzNetGanglionAddNeuron (rejected for ganglia connected by a modulated nerve), result );
+  zAssert( nzNetWriteZTK (rejected for a modulated nerve), !nzNetWriteZTK( net, "neuz_test_mod.ztk", 0 ) );
+  net_free( net );
+}
+
 int main(int argc, char *argv[])
 {
   zRandInit();
@@ -2236,5 +2487,9 @@ int main(int argc, char *argv[])
   assert_jacobian_gate();
   assert_gate_io();
   assert_gate_struct();
+  assert_spbias();
+  assert_gradcheck_attention();
+  assert_jacobian_attention();
+  assert_attention_struct();
   return EXIT_SUCCESS;
 }

@@ -213,6 +213,7 @@ static bool _nzNetFWriteZBD(zBinFile *bf, const nzNet *net, const _nzZBDSel *sel
   char buf[BUFSIZ];
   int i, n;
 
+  if( !_nzNetIsWritable( net ) ) return false;
   zBinFileInfoSet( bf, NZ_ZBD_VERSION, endian_check(), sizeof(int), sizeof(long) );
   if( zBinFileHeaderFWrite( bf ) == 0 ||
       !_nzZBDWriteStr( bf, NZ_ZBD_MAGIC ) ||
@@ -416,7 +417,7 @@ static bool _nzNerveFReadZBD(zBinFile *bf, nzNet *net)
     }
     if( zBinFileIntArrayFRead( bf, ksize, 3*nsp ) < (size_t)(3*nsp) ) goto TERMINATE;
   }
-  ret = _nzNetConnectGanglia( net, com, gs, gd, delay, ksize, ksize ? ksize+nsp : NULL, ksize ? ksize+2*nsp : NULL,
+  ret = _nzNetConnectGanglia( net, com, gs, gd, NULL, delay, ksize, ksize ? ksize+nsp : NULL, ksize ? ksize+2*nsp : NULL,
     syn, transpose ? true : false, name[0] ? name : NULL, NULL ) != NULL;
  TERMINATE:
   zFree( ksize );
