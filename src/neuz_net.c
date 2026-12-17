@@ -449,7 +449,7 @@ static bool _nzNetConvertBias(nzNet *net, nzGanglion *g, nzNerve *nerve, bool sp
     if( spatial )
       v[i] = w->buf[i*w->stride[0]];
     else{
-      for( p=0; p<g->_sp_num; p++ ) v[i] += w->buf[i*w->stride[0]+nerve->_wsp_off[p]];
+      for( p=0; p<g->_sp_num; p++ ) v[i] += w->buf[i*w->stride[0]+p];
       v[i] /= g->_sp_num;
     }
   }
@@ -463,7 +463,7 @@ static bool _nzNetConvertBias(nzNet *net, nzGanglion *g, nzNerve *nerve, bool sp
   w = nn->syn->w;
   ns = spatial ? g->_sp_num : 1;
   for( i=0; i<n; i++ )
-    for( p=0; p<ns; p++ ) w->buf[i*w->stride[0]+( spatial ? nn->_wsp_off[p] : 0 )] = v[i];
+    for( p=0; p<ns; p++ ) w->buf[i*w->stride[0]+p] = v[i];
   zFree( v );
   return nzNetSetSynapseRateScale( net, nn->syn, rate_scale );
 }
@@ -1045,7 +1045,6 @@ bool _nzNetPrepare(nzNet *net)
     if( nzGanglionHasDyn( g ) ){
       if( !g->x || zTensorShape(g->x,0) != nzDynStateNum( &g->dyn ) ){
         if( !_nzGanglionFitState( g, &g->x ) ) return false;
-        _nzGanglionSetSpOff( g );
         nzGanglionInitState( g );
       }
       if( !_nzGanglionFitState( g, &g->_gx ) ||
@@ -1064,7 +1063,6 @@ bool _nzNetPrepare(nzNet *net)
     if( g->rls )
       for( j=0; j<g->_in_num; j++ )
         if( _nzSynapseIsTrainable( g->_in[j]->syn ) ) g->_in[j]->syn->_rls = true;
-    _nzGanglionSetSpOff( g );
   }
   for( i=0; i<net->nerve_num; i++ )
     if( !net->nerve[i]->com->prepare( net->nerve[i] ) ) return false;

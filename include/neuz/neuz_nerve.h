@@ -107,7 +107,7 @@ ZDEF_DECLED_STRUCT( __NEUZ_CLASS_EXPORT, nzNerve ){
   int *ksize, *stride, *pad; /* for convolution */
   nzGanglion *mod;           /* modulator */
   /* internal workspace */
-  int *_wsp_off;     /* offsets of spatial positions of weights for a dense nerve from a spatial ganglion */
+  int *_conv_off;    /* pairs of offsets of source elements and weights of a convolution nerve */
   const double *_ym; /* outputs of the modulator used by the kernels of a modulated nerve */
   double *_gym;      /* adjoint of the outputs of the modulator (the null pointer if not propagated) */
   void (* _forward)(const nzNerve *nerve, const double *ysrc, double *zdst);

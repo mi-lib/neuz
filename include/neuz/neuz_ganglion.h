@@ -89,7 +89,6 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
   zTensor _gz, _dy;  /* adjoint of z (or a tangent of z) and a tangent of y */
   zTensor _gx, _gxn; /* adjoints of x at the current and the next time */
   int _sp_num;       /* number of spatial positions */
-  int *_sp_off;      /* offsets of spatial positions */
   nzNerve **_in;     /* incoming nerves */
   int _in_num;
   int _order;        /* index in the topological order */

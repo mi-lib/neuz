@@ -310,7 +310,7 @@ static int _nzGanglionInsertTensors(nzGanglion *g, int pos)
     nzDynInit( &g->dyn, x0 );
     for( k=0; k<nzDynStateNum( &g->dyn ); k++ )
       for( i=0; i<g->_sp_num; i++ )
-        g->x->buf[k*g->x->stride[0]+pos*_nzGanglionNS(g)+g->_sp_off[i]] = x0[k];
+        g->x->buf[k*g->x->stride[0]+pos*_nzGanglionNS(g)+i] = x0[k];
     zTensorInsert( g->_gx, 1, pos, 1, 0 );
     zTensorInsert( g->_gxn, 1, pos, 1, 0 );
     zTensorRingInsert( &g->_xh, 1, pos, 1, 0 );

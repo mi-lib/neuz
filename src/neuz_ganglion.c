@@ -6,20 +6,6 @@
 
 #include <neuz/neuz_ganglion_internal.h>
 
-/* compute offsets of spatial positions of a ganglion. */
-void _nzGanglionSetSpOff(nzGanglion *g)
-{
-  int p, q, a, off;
-
-  for( p=0; p<g->_sp_num; p++ ){
-    for( off=0, q=p, a=g->z->rank-1; a>=1; a-- ){
-      off += ( q % g->z->shape[a] ) * g->z->stride[a];
-      q /= g->z->shape[a];
-    }
-    g->_sp_off[p] = off;
-  }
-}
-
 /* reset IDs of neurons of a ganglion. */
 void _nzGanglionResetID(nzGanglion *g)
 {
@@ -82,7 +68,6 @@ void _nzGanglionFree(nzGanglion *g)
   zTensorFree( g->_funcgrad );
   zTensorFree( g->_c );
   zFree( g->_cp );
-  zFree( g->_sp_off );
   zFree( g->_in );
   zFree( g );
 }
@@ -124,11 +109,6 @@ nzGanglion *_nzGanglionAlloc(const char *name, int type, int n, int spatial_num,
   g->_sp_num = zTensorElemNum( g->z ) / ( n > 0 ? n : 1 );
   if( n == 0 )
     for( g->_sp_num=1, i=0; i<spatial_num; i++ ) g->_sp_num *= spatial[i];
-  if( !( g->_sp_off = zAlloc( int, g->_sp_num ) ) ){
-    ZALLOCERROR();
-    goto FAILURE;
-  }
-  _nzGanglionSetSpOff( g );
   nzFuncSet( &g->func, &nz_func_identity, NULL );
   g->combine = &nz_combine_sum;
   zFree( shape );
@@ -209,7 +189,7 @@ void nzGanglionInitState(nzGanglion *g)
   for( q=0; q<nzDynStateNum( &g->dyn ); q++ )
     for( i=0; i<nzGanglionNeuronNum(g); i++ )
       for( p=0; p<g->_sp_num; p++ )
-        g->x->buf[q*g->x->stride[0]+i*ns+g->_sp_off[p]] = x0[q];
+        g->x->buf[q*g->x->stride[0]+i*ns+p] = x0[q];
 }
 
 /* set the output function of a ganglion. */
@@ -417,7 +397,7 @@ void _nzGanglionOutput(nzGanglion *g, const double *z, double *y)
 
   ns = _nzGanglionNS( g );
   for( p=0; p<g->_sp_num; p++ )
-    nzFuncF( &g->func, nzGanglionNeuronNum(g), z+g->_sp_off[p], y+g->_sp_off[p], ns );
+    nzFuncF( &g->func, nzGanglionNeuronNum(g), z+p, y+p, ns );
 }
 
 /* set the outputs of disabled neurons for zero. */
@@ -428,7 +408,7 @@ void _nzGanglionMaskDisabled(nzGanglion *g, double *y)
   ns = _nzGanglionNS( g );
   for( i=0; i<nzGanglionNeuronNum(g); i++ )
     if( nzGanglionNeuronIsDisabled( g, i ) )
-      for( p=0; p<g->_sp_num; p++ ) y[i*ns+g->_sp_off[p]] = 0;
+      for( p=0; p<g->_sp_num; p++ ) y[i*ns+p] = 0;
 }
 
 /* draw a mask of dropout of a ganglion. */
@@ -444,7 +424,7 @@ void _nzGanglionDrawMask(nzGanglion *g)
     if( g->dropout_unit == NZ_DROPOUT_NEURON ) m = zRandF( 0, 1 ) < g->dropout ? 0 : s;
     for( p=0; p<g->_sp_num; p++ ){
       if( g->dropout_unit == NZ_DROPOUT_ELEM ) m = zRandF( 0, 1 ) < g->dropout ? 0 : s;
-      g->_mask->buf[i*ns+g->_sp_off[p]] = m;
+      g->_mask->buf[i*ns+p] = m;
     }
   }
 }
@@ -457,7 +437,7 @@ void _nzGanglionApplyMask(nzGanglion *g, double *y)
   ns = _nzGanglionNS( g );
   for( i=0; i<nzGanglionNeuronNum(g); i++ )
     for( p=0; p<g->_sp_num; p++ ){
-      off = i*ns + g->_sp_off[p];
+      off = i*ns + p;
       y[off] *= g->_mask->buf[off];
     }
 }
@@ -472,7 +452,7 @@ void _nzGanglionStep(nzGanglion *g, double dt)
   ns = _nzGanglionNS( g );
   for( i=0; i<nzGanglionNeuronNum(g); i++ )
     for( p=0; p<g->_sp_num; p++ ){
-      off = i*ns + g->_sp_off[p];
+      off = i*ns + p;
       for( q=0; q<k; q++ ) x[q] = g->x->buf[q*g->x->stride[0]+off];
       nzDynStep( &g->dyn, x, g->z->buf[off], dt, x );
       for( q=0; q<k; q++ ) g->x->buf[q*g->x->stride[0]+off] = x[q];
@@ -493,7 +473,7 @@ double _nzGanglionLoss(const nzGanglion *g, double *gy)
   for( i=0; i<nzGanglionNeuronNum(g); i++ ){
     if( nzGanglionNeuronIsDisabled( g, i ) ) continue;
     for( p=0; p<g->_sp_num; p++ ){
-      off = i*ns + g->_sp_off[p];
+      off = i*ns + p;
       y = g->y->buf[off];
       t = g->target->buf[off];
       if( g->loss_weight ) w = g->loss_weight->buf[off];
@@ -512,7 +492,7 @@ void _nzGanglionMaskDisabledAdjoint(nzGanglion *g, double *gz)
   ns = _nzGanglionNS( g );
   for( i=0; i<nzGanglionNeuronNum(g); i++ )
     if( nzGanglionNeuronIsDisabled( g, i ) )
-      for( p=0; p<g->_sp_num; p++ ) gz[i*ns+g->_sp_off[p]] = 0;
+      for( p=0; p<g->_sp_num; p++ ) gz[i*ns+p] = 0;
 }
 
 /* vector-Jacobian product of the output function of a ganglion at k steps before: gz = (dF/dz)^T gy.
@@ -527,17 +507,17 @@ void _nzGanglionOutputVJP(nzGanglion *g, int k, const double *z, const double *y
   if( g->_mh.data ){
     m = _nzRingSlot( &g->_mh, k );
     for( p=0; p<g->_sp_num; p++ )
-      nzFuncF( &g->func, nzGanglionNeuronNum(g), z+g->_sp_off[p], g->_y0->buf+g->_sp_off[p], ns );
+      nzFuncF( &g->func, nzGanglionNeuronNum(g), z+p, g->_y0->buf+p, ns );
     for( i=0; i<nzGanglionNeuronNum(g); i++ )
       for( p=0; p<g->_sp_num; p++ ){
-        off = i*ns + g->_sp_off[p];
+        off = i*ns + p;
         g->_dy->buf[off] = m[off] * gy[off];
       }
     y = g->_y0->buf;
     gy = g->_dy->buf;
   }
   for( p=0; p<g->_sp_num; p++ )
-    nzFuncVJP( &g->func, nzGanglionNeuronNum(g), z+g->_sp_off[p], y+g->_sp_off[p], gy+g->_sp_off[p], gz+g->_sp_off[p], ns );
+    nzFuncVJP( &g->func, nzGanglionNeuronNum(g), z+p, y+p, gy+p, gz+p, ns );
   _nzGanglionMaskDisabledAdjoint( g, gz );
 }
 
@@ -554,7 +534,7 @@ void _nzGanglionStepVJP(nzGanglion *g, int k, double dt, double *work)
   zb = _nzRingSlot( &g->_zh, k );
   for( i=0; i<nzGanglionNeuronNum(g); i++ )
     for( p=0; p<g->_sp_num; p++ ){
-      off = i*ns + g->_sp_off[p];
+      off = i*ns + p;
       for( q=0; q<ks; q++ ){
         x[q] = xb[q*xs+off];
         gxn[q] = g->_gxn->buf[q*xs+off];
@@ -580,7 +560,7 @@ void _nzGanglionAccumFuncGrad(nzGanglion *g)
   ns = _nzGanglionNS( g );
   for( i=0; i<nzGanglionNeuronNum(g); i++ ){
     for( sum=0, p=0; p<g->_sp_num; p++ ){
-      off = i*ns + g->_sp_off[p];
+      off = i*ns + p;
       nzFuncF( &g->func, 1, u+off, &y, 1 ); /* recomputed, since y may be dropped out */
       nzFuncJVP( &g->func, 1, u+off, &y, &one, &dy, 1 );
       sum += dy;

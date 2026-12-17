@@ -136,7 +136,7 @@ double _nzNetBackward(nzNet *net, bool accumulate)
       ns = _nzGanglionNS( g );
       for( j=0; j<nzGanglionNeuronNum(g); j++ ) /* gx_0 += gz */
         for( p=0; p<g->_sp_num; p++ ){
-          off = j*ns + g->_sp_off[p];
+          off = j*ns + p;
           g->_gx->buf[off] += g->_gz->buf[off];
         }
       tmp = g->_gxn; g->_gxn = g->_gx; g->_gx = tmp;

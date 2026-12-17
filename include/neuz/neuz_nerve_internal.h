@@ -21,6 +21,11 @@
 
 __BEGIN_DECLS
 
+/* contract: the weights of a nerve have a capacity only on the axes of the neurons of the destination
+ * and the source, so that the weights for the spatial positions are contiguous; for weights of the shape
+ * (destination neurons, source neurons, spatial axes...), the p-th spatial position of the (i,j) element
+ * is at i*stride[0]+j*stride[1]+p. */
+
 /* check if a nerve is the bias of its destination ganglion. */
 #define _nzNerveIsBias(nerve) ( (nerve)->src->type == NZ_GANGLION_CONST )
 

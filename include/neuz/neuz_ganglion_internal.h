@@ -25,6 +25,9 @@ __BEGIN_DECLS
 #define _nzRingSlot(ring,k) ( (ring)->data->buf + ( ( (ring)->head - (k) + zTensorRingLen(ring) ) % zTensorRingLen(ring) ) * (ring)->data->stride[0] )
 
 /* stride of the axis of neurons of a ganglion. */
+/* contract: the tensors of a ganglion have a capacity only on the axis of neurons (the axis next to the
+ * time axis for a history), so that the spatial positions of a neuron are contiguous, namely, the
+ * p-th spatial position of the i-th neuron is at i*_nzGanglionNS(g)+p, and _nzGanglionNS(g) = g->_sp_num. */
 #define _nzGanglionNS(g) zTensorStride( (g)->z, 0 )
 
 /* check if a ganglion is evaluated without delay from its inputs. */
@@ -33,9 +36,6 @@ __BEGIN_DECLS
 /* allocate and free a ganglion. */
 nzGanglion *_nzGanglionAlloc(const char *name, int type, int n, int spatial_num, const int spatial[]);
 void _nzGanglionFree(nzGanglion *g);
-
-/* compute offsets of spatial positions of a ganglion. */
-void _nzGanglionSetSpOff(nzGanglion *g);
 
 /* reset the IDs of neurons of a ganglion. */
 void _nzGanglionResetID(nzGanglion *g);

@@ -2395,7 +2395,7 @@ void assert_jacobian_attention(void)
   nzNet *net;
   nzGanglion *in, *out;
   zMat jac;
-  double hist[2][12], u[12], up[12], y0[12], d = 1.0e-6;
+  double hist[2][12], u[12], up[12], yp[12], d = 1.0e-6;
   int i, j, c;
   bool result = true;
 
@@ -2409,14 +2409,16 @@ void assert_jacobian_attention(void)
     }
     jac = zMatAlloc( 12, 12 );
     attention_jacobian_run( net, hist, 2, u );
-    memcpy( y0, zTensorBufNC( nzGanglionY(out) ), sizeof(double)*12 );
     nzNetJacobian( net, in, out, jac );
-    for( i=0; i<12; i++ ){
+    for( i=0; i<12; i++ ){ /* central difference */
       memcpy( up, u, sizeof(double)*12 );
       up[i] += d;
       attention_jacobian_run( net, hist, 2, up );
+      memcpy( yp, zTensorBufNC( nzGanglionY(out) ), sizeof(double)*12 );
+      up[i] -= 2*d;
+      attention_jacobian_run( net, hist, 2, up );
       for( j=0; j<12; j++ )
-        if( fabs( ( zTensorBufNC( nzGanglionY(out) )[j] - y0[j] ) / d - zMatElemNC(jac,j,i) ) > 1.0e-5 * zMax( 1, fabs( zMatElemNC(jac,j,i) ) ) ) result = false;
+        if( fabs( ( yp[j] - zTensorBufNC( nzGanglionY(out) )[j] ) / ( 2*d ) - zMatElemNC(jac,j,i) ) > 1.0e-5 * zMax( 1, fabs( zMatElemNC(jac,j,i) ) ) ) result = false;
     }
     zMatFree( jac );
     net_free( net );

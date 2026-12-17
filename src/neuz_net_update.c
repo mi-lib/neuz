@@ -220,7 +220,7 @@ zMat nzNetJacobian(nzNet *net, const nzGanglion *in, const nzGanglion *out, zMat
   for( e=0; e<nin; e++ ){
     for( i=0; i<net->ganglion_num; i++ ) zTensorZero( net->ganglion[i]->_dy );
     ns = _nzGanglionNS( in );
-    in->_dy->buf[( e / in->_sp_num )*ns+in->_sp_off[e%in->_sp_num]] = 1;
+    in->_dy->buf[( e / in->_sp_num )*ns+(e%in->_sp_num)] = 1;
     for( i=0; i<net->ganglion_num; i++ ){
       g = net->_order[i];
       if( g == in || !_nzGanglionIsStatic( g ) ) continue;
@@ -232,14 +232,14 @@ zMat nzNetJacobian(nzNet *net, const nzGanglion *in, const nzGanglion *out, zMat
       }
       ns = _nzGanglionNS( g );
       for( p=0; p<g->_sp_num; p++ )
-        nzFuncJVP( &g->func, nzGanglionNeuronNum(g), g->z->buf+g->_sp_off[p], y+g->_sp_off[p],
-          g->_gz->buf+g->_sp_off[p], g->_dy->buf+g->_sp_off[p], ns );
+        nzFuncJVP( &g->func, nzGanglionNeuronNum(g), g->z->buf+p, y+p,
+          g->_gz->buf+p, g->_dy->buf+p, ns );
       _nzGanglionMaskDisabled( g, g->_dy->buf );
       if( g->_mask ) _nzGanglionApplyMask( g, g->_dy->buf );
     }
     ns = _nzGanglionNS( out );
     for( j=0; j<nout; j++ )
-      zMatElemNC(jac,j,e) = out->_dy->buf[( j / out->_sp_num )*ns+out->_sp_off[j%out->_sp_num]];
+      zMatElemNC(jac,j,e) = out->_dy->buf[( j / out->_sp_num )*ns+(j%out->_sp_num)];
   }
   return jac;
 }
