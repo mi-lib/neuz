@@ -76,7 +76,8 @@ void _nzNerveInitWeight(nzNerve *nerve);
 int _nzNerveFanIn(const nzNerve *nerve);
 
 /* the name of a synapse in a file */
-const char *_nzSynapseFileName(const nzNet *net, const nzSynapse *syn, char *buf, size_t size);
+const char *_nzSynapseFileNameSel(const nzNet *net, const bool *nsel, const bool *ssel, const nzSynapse *syn, char *buf, size_t size);
+#define _nzSynapseFileName(net,syn,buf,size) _nzSynapseFileNameSel( net, NULL, NULL, syn, buf, size )
 void _nzNetUnnameFileSynapses(nzNet *net);
 
 /* run the backward pass and accumulate the gradient of the current loss. */
@@ -88,7 +89,6 @@ void _nzGanglionResetID(nzGanglion *g);
 /* strings in a binary file */
 bool _nzZBDWriteStr(zBinFile *bf, const char *str);
 char *_nzZBDReadStr(zBinFile *bf, char *buf, size_t size);
-bool _nzNetFWriteZBD(zBinFile *bf, const nzNet *net, int flags);
 nzNet *_nzNetFReadZBD(zBinFile *bf, nzNet *net);
 
 __END_DECLS

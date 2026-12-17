@@ -10,13 +10,14 @@
 /* names of synapses in files
  * ********************************************************** */
 
-/* the base of the name of an unnamed synapse in a file: "dst<-src" of the first nerve that refers it. */
-static bool _nzSynapseFileBase(const nzNet *net, const nzSynapse *syn, char *buf, size_t size)
+/* the base of the name of an unnamed synapse in a file: "dst<-src" of the first nerve that refers it.
+ * Only the nerves selected by nsel are referred, if nsel is not the null pointer. */
+static bool _nzSynapseFileBase(const nzNet *net, const bool *nsel, const nzSynapse *syn, char *buf, size_t size)
 {
   int i;
 
   for( i=0; i<net->nerve_num; i++ )
-    if( net->nerve[i]->syn == syn ){
+    if( ( !nsel || nsel[i] ) && net->nerve[i]->syn == syn ){
       zStrCopy( buf, zName(net->nerve[i]->dst), size );
       zStrCat( buf, "<-", size );
       zStrCat( buf, zName(net->nerve[i]->src), size );
@@ -28,30 +29,30 @@ static bool _nzSynapseFileBase(const nzNet *net, const nzSynapse *syn, char *buf
 
 /* the name of a synapse in a file. */
 /* A named synapse keeps its name. An unnamed synapse is named "dst<-src" after the first nerve that refers
- * it, followed by "#index" if the name is not unique. The name exists only in the file. */
-const char *_nzSynapseFileName(const nzNet *net, const nzSynapse *syn, char *buf, size_t size)
+ * it, followed by "#index" if the name is not unique. The name exists only in the file. If nsel and ssel
+ * are not the null pointers, only the nerves and the synapses selected by them are written in the file,
+ * and the name is the one in the network that consists of them. */
+const char *_nzSynapseFileNameSel(const nzNet *net, const bool *nsel, const bool *ssel, const nzSynapse *syn, char *buf, size_t size)
 {
   char other[BUFSIZ];
-  int i, index = -1;
+  int i, index;
 
   if( zNamePtr(syn) ){
     zStrCopy( buf, zNamePtr(syn), size );
     return buf;
   }
-  _nzSynapseFileBase( net, syn, buf, size );
+  _nzSynapseFileBase( net, nsel, syn, buf, size );
   for( i=0; i<net->synapse_num; i++ ){
-    if( net->synapse[i] == syn ){
-      index = i;
-      continue;
-    }
+    if( net->synapse[i] == syn || ( ssel && !ssel[i] ) ) continue;
     if( zNamePtr(net->synapse[i]) )
       zStrCopy( other, zNamePtr(net->synapse[i]), BUFSIZ );
     else
-      _nzSynapseFileBase( net, net->synapse[i], other, BUFSIZ );
+      _nzSynapseFileBase( net, nsel, net->synapse[i], other, BUFSIZ );
     if( strcmp( buf, other ) == 0 ) break;
   }
   if( i < net->synapse_num ){
-    for( index=0; net->synapse[index]!=syn; index++ );
+    for( index=i=0; net->synapse[i]!=syn; i++ )
+      if( !ssel || ssel[i] ) index++;
     sprintf( other, "#%d", index );
     zStrCat( buf, other, size );
   }
@@ -59,19 +60,41 @@ const char *_nzSynapseFileName(const nzNet *net, const nzSynapse *syn, char *buf
 }
 
 /* remove names of synapses that are the same with the names given to unnamed synapses in files. */
+/* The names of all candidates are removed at first, since the name given to an unnamed synapse depends
+ * on whether the other synapses are named or not. */
 void _nzNetUnnameFileSynapses(nzNet *net)
 {
-  char buf[BUFSIZ], *name;
+  char buf[BUFSIZ], **name;
+  bool *match;
   int i;
 
-  for( i=0; i<net->synapse_num; i++ ){
-    if( !( name = zNamePtr(net->synapse[i]) ) || !strstr( name, "<-" ) ) continue;
-    zNameSetPtr( net->synapse[i], NULL );
-    if( strcmp( _nzSynapseFileName( net, net->synapse[i], buf, BUFSIZ ), name ) == 0 )
-      zFree( name );
-    else
-      zNameSetPtr( net->synapse[i], name );
+  if( net->synapse_num == 0 ) return;
+  name = zAlloc( char*, net->synapse_num );
+  match = zAllocZero( bool, net->synapse_num );
+  if( !name || !match ){
+    ZALLOCERROR();
+    goto TERMINATE;
   }
+  for( i=0; i<net->synapse_num; i++ ){
+    name[i] = zNamePtr(net->synapse[i]);
+    if( name[i] && strstr( name[i], "<-" ) )
+      zNameSetPtr( net->synapse[i], NULL );
+    else
+      name[i] = NULL;
+  }
+  for( i=0; i<net->synapse_num; i++ )
+    if( name[i] && strcmp( _nzSynapseFileName( net, net->synapse[i], buf, BUFSIZ ), name[i] ) == 0 )
+      match[i] = true;
+  for( i=0; i<net->synapse_num; i++ ){
+    if( !name[i] ) continue;
+    if( match[i] )
+      zFree( name[i] );
+    else
+      zNameSetPtr( net->synapse[i], name[i] );
+  }
+ TERMINATE:
+  zFree( name );
+  zFree( match );
 }
 
 /* find a synapse by its name in a file. */

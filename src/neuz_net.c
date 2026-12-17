@@ -594,6 +594,69 @@ nzSynapse *nzNetFindSynapse(const nzNet *net, const char *name)
   return NULL;
 }
 
+/* find a nerve corresponding to a nerve of another network. */
+static nzNerve *_nzNetFindCorrespondingNerve(const nzNet *net, const nzNerve *nerve)
+{
+  nzNerve *n;
+  int i;
+
+  for( i=0; i<net->nerve_num; i++ ){
+    n = net->nerve[i];
+    if( n->type == nerve->type && n->delay == nerve->delay &&
+        strcmp( zName(n->src), zName(nerve->src) ) == 0 &&
+        strcmp( zName(n->dst), zName(nerve->dst) ) == 0 ) return n;
+  }
+  return NULL;
+}
+
+/* index of a synapse in a network. */
+static int _nzNetSynapseIndex(const nzNet *net, const nzSynapse *syn)
+{
+  int i;
+
+  for( i=0; i<net->synapse_num; i++ )
+    if( net->synapse[i] == syn ) return i;
+  return -1;
+}
+
+/* copy weights of synapses from a network to another. */
+int nzNetCopySynapse(nzNet *dest, const nzNet *src)
+{
+  nzSynapse **map;
+  nzNerve *nerve, *n;
+  int i, k, count = 0;
+
+  if( dest->synapse_num == 0 ) return 0;
+  if( !( map = zAlloc( nzSynapse*, dest->synapse_num ) ) ){
+    ZALLOCERROR();
+    return -1;
+  }
+  for( i=0; i<dest->nerve_num; i++ ){
+    nerve = dest->nerve[i];
+    if( !( n = _nzNetFindCorrespondingNerve( src, nerve ) ) ) continue;
+    k = _nzNetSynapseIndex( dest, nerve->syn );
+    if( !zTensorShapeIs( nerve->syn->w, n->syn->w->rank, n->syn->w->shape ) ){
+      ZRUNERROR( NZ_ERR_COPY_SHAPE, zName(nerve->dst), zName(nerve->src) );
+      goto FAILURE;
+    }
+    if( map[k] && map[k] != n->syn ){
+      ZRUNERROR( NZ_ERR_COPY_AMBIGUOUS, zName(nerve->dst), zName(nerve->src) );
+      goto FAILURE;
+    }
+    map[k] = n->syn;
+  }
+  for( k=0; k<dest->synapse_num; k++ )
+    if( map[k] ){
+      zTensorCopyNC( map[k]->w, dest->synapse[k]->w );
+      count++;
+    }
+  zFree( map );
+  return count;
+ FAILURE:
+  zFree( map );
+  return -1;
+}
+
 /* initialize a network. */
 void nzNetInit(nzNet *net)
 {

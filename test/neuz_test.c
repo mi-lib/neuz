@@ -1019,6 +1019,237 @@ void assert_rate_scale(void)
   net_free( net );
 }
 
+/* copy of synapses */
+
+nzNet *copy_net(const char *name, const char *out, int nh, bool delay2)
+{
+  nzNet *net;
+  nzGanglion *in, *h, *o;
+
+  net = net_alloc( name );
+  in = nzNetAddInput( net, "in", 3, 0, NULL );
+  h = nzNetAddGanglion( net, "h", nh, 0, NULL, "tanh" );
+  o = nzNetAddGanglion( net, out, 2, 0, NULL, "identity" );
+  nzNetConnectGanglia( net, in, h, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, h, 1, NULL, false, NULL, NULL );
+  if( delay2 ) nzNetConnectGanglia( net, h, h, 2, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, o, 0, NULL, false, NULL, NULL );
+  nzNetSetBias( net, h, true );
+  nzNetSetBias( net, o, true );
+  for( nh=0; nh<nzNetSynapseNum(net); nh++ )
+    nzSynapseInitUniform( nzNetSynapse(net,nh), -1, 1 );
+  return net;
+}
+
+/* the network of two ganglia that receive the same input through a shared synapse or not. */
+nzNet *copy_siamese_net(const char *name, bool shared)
+{
+  nzNet *net;
+  nzGanglion *in, *ha, *hb;
+  nzNerve *nerve;
+  int i;
+
+  net = net_alloc( name );
+  in = nzNetAddInput( net, "in", 3, 0, NULL );
+  ha = nzNetAddGanglion( net, "ha", 4, 0, NULL, "tanh" );
+  hb = nzNetAddGanglion( net, "hb", 4, 0, NULL, "tanh" );
+  nerve = nzNetConnectGanglia( net, in, ha, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, in, hb, 0, shared ? nerve->syn : NULL, false, NULL, NULL );
+  for( i=0; i<nzNetSynapseNum(net); i++ )
+    nzSynapseInitUniform( nzNetSynapse(net,i), -1, 1 );
+  return net;
+}
+
+double copy_weight_sum(const nzNet *net)
+{
+  double s = 0;
+  int i;
+
+  for( i=0; i<nzNetSynapseNum(net); i++ ) s += zTensorSqrSum( nzSynapseW(nzNetSynapse(net,i)) );
+  return s;
+}
+
+bool copy_nerve_equal(const nzNet *n1, const nzNet *n2, const char *src, const char *dst, int delay)
+{
+  nzNerve *a = NULL, *b = NULL;
+  int i;
+
+  for( i=0; i<nzNetNerveNum(n1); i++ )
+    if( strcmp( zName(nzNetNerve(n1,i)->src), src ) == 0 && strcmp( zName(nzNetNerve(n1,i)->dst), dst ) == 0 && nzNetNerve(n1,i)->delay == delay ) a = nzNetNerve(n1,i);
+  for( i=0; i<nzNetNerveNum(n2); i++ )
+    if( strcmp( zName(nzNetNerve(n2,i)->src), src ) == 0 && strcmp( zName(nzNetNerve(n2,i)->dst), dst ) == 0 && nzNetNerve(n2,i)->delay == delay ) b = nzNetNerve(n2,i);
+  return a && b && zTensorEqual( nzSynapseW(a->syn), nzSynapseW(b->syn), 0 );
+}
+
+void assert_copy_synapse(void)
+{
+  nzNet *a, *b, *c, *d;
+  double s;
+  bool result;
+
+  /* corresponding nerves and biases are copied, others are not */
+  a = copy_net( "a", "out", 4, false );
+  b = copy_net( "b", "out2", 4, true );
+  c = net_alloc( NULL );
+  nzNetClone( b, c );
+  result = nzNetCopySynapse( b, a ) == 3 && /* in->h, h->h (delay 1) and bias->h */
+    copy_nerve_equal( a, b, "in", "h", 0 ) && copy_nerve_equal( a, b, "h", "h", 1 ) &&
+    copy_nerve_equal( a, b, NZ_BIAS_NAME, "h", 0 ) &&
+    copy_nerve_equal( b, c, "h", "h", 2 ) && copy_nerve_equal( b, c, "h", "out2", 0 ) &&
+    copy_nerve_equal( b, c, NZ_BIAS_NAME, "out2", 0 ) && nzNetCheck( b );
+  zAssert( nzNetCopySynapse, result );
+  net_free( c );
+  /* different shapes */
+  c = copy_net( "c", "out", 5, false );
+  s = copy_weight_sum( c );
+  eprintf( "(an error message is expected)\n" );
+  result = nzNetCopySynapse( c, a ) == -1 && copy_weight_sum( c ) == s;
+  net_free( a );
+  net_free( b );
+  net_free( c );
+  /* a shared synapse corresponds to two synapses */
+  c = copy_siamese_net( "c", true );
+  d = copy_siamese_net( "d", false );
+  s = copy_weight_sum( c );
+  eprintf( "(an error message is expected)\n" );
+  result = result && nzNetCopySynapse( c, d ) == -1 && copy_weight_sum( c ) == s;
+  /* two synapses correspond to a shared synapse */
+  result = result && nzNetCopySynapse( d, c ) == 4 && /* in->ha, in->hb and two biases */
+    copy_nerve_equal( c, d, "in", "ha", 0 ) && copy_nerve_equal( c, d, "in", "hb", 0 );
+  zAssert( nzNetCopySynapse (invalid correspondence), result );
+  net_free( c );
+  net_free( d );
+}
+
+/* pick of a part of a network */
+
+/* in -> h1 (-> h1 with delays 1 and 2) -> code -> h2 -> out (also with delay 1), and h1 -> aux that shares
+ * the synapse with h1 -> code. */
+nzNet *pick_net(void)
+{
+  nzNet *net;
+  nzGanglion *in, *h1, *aux, *code, *h2, *out;
+  nzNerve *nerve;
+  int i;
+
+  net = net_alloc( "pick" );
+  in = nzNetAddInput( net, "in", 3, 0, NULL );
+  h1 = nzNetAddGanglion( net, "h1", 4, 0, NULL, "tanh" );
+  aux = nzNetAddGanglion( net, "aux", 2, 0, NULL, "identity" );
+  code = nzNetAddGanglion( net, "code", 2, 0, NULL, "identity" );
+  h2 = nzNetAddGanglion( net, "h2", 4, 0, NULL, "tanh" );
+  out = nzNetAddGanglion( net, "out", 3, 0, NULL, "identity" );
+  nzNetConnectGanglia( net, in, h1, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h1, h1, 1, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h1, h1, 2, NULL, false, NULL, NULL );
+  nerve = nzNetConnectGanglia( net, h1, aux, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h1, code, 0, nerve->syn, false, NULL, NULL );
+  nzNetConnectGanglia( net, code, h2, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h2, out, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h2, out, 1, NULL, false, NULL, NULL );
+  nzNetSetLoss( net, aux, "squared", NULL );
+  nzNetSetLoss( net, code, "squared", NULL );
+  nzNetSetLoss( net, out, "squared", NULL );
+  for( i=0; i<nzNetSynapseNum(net); i++ )
+    nzSynapseInitUniform( nzNetSynapse(net,i), -1, 1 );
+  return net;
+}
+
+/* check if a picked network consists of the ganglia of given names in the order. */
+bool pick_has_ganglia(const nzNet *sub, const char *name[], int n)
+{
+  int i;
+
+  if( nzNetGanglionNum(sub) != n + 1 ) return false;
+  for( i=0; i<n; i++ )
+    if( strcmp( zName(nzNetGanglion(sub,i+1)), name[i] ) != 0 ) return false;
+  return true;
+}
+
+/* check if all synapses of a network are unnamed. */
+bool pick_synapse_unnamed(const nzNet *net)
+{
+  int i;
+
+  for( i=0; i<nzNetSynapseNum(net); i++ )
+    if( zNamePtr(nzNetSynapse(net,i)) ) return false;
+  return true;
+}
+
+void assert_pick(void)
+{
+  nzNet *net, *other, enc, dec, sub;
+  nzGanglion *in, *h1, *code, *out, *g;
+  const char *enc_name[] = { "in", "h1", "code" };
+  const char *dec_name[] = { "code", "h2", "out" };
+  const char *mid_name[] = { "h1", "code" };
+  int i;
+  bool result;
+
+  net = pick_net();
+  /* unnamed synapses of nerves between the same ganglia stay unnamed */
+  result = nzNetClone( net, &sub ) && pick_synapse_unnamed( &sub );
+  nzNetDestroy( &sub );
+  zAssert( nzNetClone (unnamed synapses with the same ends), result );
+  in = nzNetFindGanglion( net, "in" );
+  h1 = nzNetFindGanglion( net, "h1" );
+  code = nzNetFindGanglion( net, "code" );
+  out = nzNetFindGanglion( net, "out" );
+  /* encoder: from the input of the network to code */
+  result = nzNetPick( net, NULL, 0, &code, 1, &enc ) && pick_has_ganglia( &enc, enc_name, 3 ) &&
+    nzNetNerveNum(&enc) == 6 && /* in->h1, h1->h1 (delays 1 and 2), h1->code and two biases */
+    nzNetSynapseNum(&enc) == 6 && pick_synapse_unnamed( &enc ) &&
+    copy_nerve_equal( net, &enc, "in", "h1", 0 ) && copy_nerve_equal( net, &enc, "h1", "h1", 1 ) &&
+    copy_nerve_equal( net, &enc, "h1", "h1", 2 ) && copy_nerve_equal( net, &enc, "h1", "code", 0 ) &&
+    copy_nerve_equal( net, &enc, NZ_BIAS_NAME, "code", 0 ) &&
+    nzGanglionHasLoss( nzNetFindGanglion( &enc, "code" ) ) && nzNetCheck( &enc );
+  /* decoder: from code to the output */
+  result = result && nzNetPick( net, &code, 1, &out, 1, &dec ) && pick_has_ganglia( &dec, dec_name, 3 ) &&
+    nzNetNerveNum(&dec) == 5 && /* code->h2, h2->out (delays 0 and 1) and biases of h2 and out */
+    nzNetSynapseNum(&dec) == 5 && pick_synapse_unnamed( &dec ) &&
+    ( g = nzNetFindGanglion( &dec, "code" ) ) && nzGanglionType(g) == NZ_GANGLION_INPUT &&
+    !nzGanglionBias( g ) && !nzGanglionHasLoss( g ) &&
+    copy_nerve_equal( net, &dec, "h2", "out", 1 ) && nzGanglionHasLoss( nzNetFindGanglion( &dec, "out" ) ) &&
+    nzNetCheck( &dec );
+  zAssert( nzNetPick, result );
+  /* the encoder and the decoder work as the original network */
+  for( i=0; i<5; i++ ){
+    zTensorRandUniform( nzGanglionY(in), -1, 1 );
+    zTensorCopy( nzGanglionY(in), nzGanglionY(nzNetFindGanglion(&enc,"in")) );
+    nzNetUpdate( net );
+    nzNetUpdate( &enc );
+    zTensorCopy( nzGanglionY(code), nzGanglionY(nzNetFindGanglion(&dec,"code")) );
+    nzNetUpdate( &dec );
+    if( !zTensorEqual( nzGanglionY(code), nzGanglionY(nzNetFindGanglion(&enc,"code")), TOL ) ||
+        !zTensorEqual( nzGanglionY(out), nzGanglionY(nzNetFindGanglion(&dec,"out")), TOL ) ) result = false;
+  }
+  zAssert( nzNetPick (same outputs), result );
+  nzNetDestroy( &enc );
+  nzNetDestroy( &dec );
+  /* an input inside the network */
+  result = nzNetPick( net, &h1, 1, &code, 1, &sub ) && pick_has_ganglia( &sub, mid_name, 2 ) &&
+    nzNetNerveNum(&sub) == 2 && nzGanglionType(nzNetGanglion(&sub,1)) == NZ_GANGLION_INPUT && nzNetCheck( &sub );
+  nzNetDestroy( &sub );
+  /* an output that is also an input */
+  result = result && nzNetPick( net, &code, 1, &code, 1, &sub ) && pick_has_ganglia( &sub, &mid_name[1], 1 ) &&
+    nzNetNerveNum(&sub) == 0 && nzGanglionType(nzNetGanglion(&sub,1)) == NZ_GANGLION_INPUT;
+  nzNetDestroy( &sub );
+  zAssert( nzNetPick (inputs), result );
+  /* invalid ends */
+  other = copy_net( "other", "out", 4, false );
+  g = nzNetFindGanglion( net, NZ_BIAS_NAME );
+  eprintf( "(error messages are expected)\n" );
+  result = !nzNetPick( net, NULL, 0, NULL, 0, &sub ) && nzNetGanglionNum(&sub) == 0 &&
+    !nzNetPick( net, NULL, 0, &g, 1, &sub ) && nzNetGanglionNum(&sub) == 0 &&
+    !nzNetPick( net, &g, 1, &out, 1, &sub ) && nzNetGanglionNum(&sub) == 0 &&
+    ( g = nzNetFindGanglion( other, "h" ) ) &&
+    !nzNetPick( net, &g, 1, &out, 1, &sub ) && nzNetGanglionNum(&sub) == 0 &&
+    !nzNetPick( net, NULL, 0, &g, 1, &sub ) && nzNetGanglionNum(&sub) == 0;
+  zAssert( nzNetPick (invalid ends), result );
+  net_free( other );
+  net_free( net );
+}
+
 /* initialization and destruction */
 
 #define INIT_ZBD "neuz_test_init.zbd"
@@ -1735,6 +1966,8 @@ int main(int argc, char *argv[])
   assert_funcgrad();
   assert_rls();
   assert_rate_scale();
+  assert_copy_synapse();
+  assert_pick();
   assert_init();
   assert_bias();
   assert_gradcheck_conv();

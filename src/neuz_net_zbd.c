@@ -17,6 +17,25 @@
  * A string is the length followed by characters without the terminator.
  */
 
+/* a selection of a part of a network to be written; the null pointer selects the whole network. */
+typedef struct{
+  char *ganglion; /* 0: not selected, 1: selected, 2: selected to be an input ganglion */
+  bool *nerve;
+  bool *synapse;
+} _nzZBDSel;
+
+#define _NZ_ZBD_SEL_NONE  0
+#define _NZ_ZBD_SEL_YES   1
+#define _NZ_ZBD_SEL_INPUT 2
+
+#define _nzZBDSelGanglion(sel,i) ( (sel) ? (sel)->ganglion[i] : _NZ_ZBD_SEL_YES )
+#define _nzZBDSelNerve(sel,i)    ( (sel) ? (sel)->nerve[i] : true )
+#define _nzZBDSelSynapse(sel,i)  ( (sel) ? (sel)->synapse[i] : true )
+
+/* the name of a synapse in a file of a selected part of a network. */
+#define _nzZBDSynapseName(net,sel,syn,buf,size) \
+  _nzSynapseFileNameSel( net, (sel) ? (sel)->nerve : NULL, (sel) ? (sel)->synapse : NULL, syn, buf, size )
+
 #define NZ_ZBD_MAGIC "neuZ"
 
 /* ********************************************************** */
@@ -93,25 +112,31 @@ static bool _nzNetFWriteZBDNet(zBinFile *bf, const nzNet *net, int flags)
 }
 
 /* write a ganglion. */
-static bool _nzGanglionFWriteZBD(zBinFile *bf, const nzGanglion *g)
+/* A ganglion written as an input ganglion has the identity output function, and neither dynamics, loss,
+ * dropout nor RLS learner. */
+static bool _nzGanglionFWriteZBD(zBinFile *bf, const nzGanglion *g, bool as_input)
 {
+  bool dyn, loss, rls;
   int n;
 
   n = nzGanglionNeuronNum(g);
+  dyn = !as_input && !nzDynIsNone( &g->dyn );
+  loss = !as_input && !nzLossIsNone( &g->loss );
+  rls = !as_input && g->rls;
   if( !_nzZBDWriteStr( bf, zNamePtr(g) ) ||
-      zBinFileIntFWrite( bf, g->type ) < 1 ||
+      zBinFileIntFWrite( bf, as_input ? NZ_GANGLION_INPUT : g->type ) < 1 ||
       zBinFileIntFWrite( bf, g->z->rank ) < 1 ||
       zBinFileIntArrayFWrite( bf, g->z->shape, g->z->rank ) < (size_t)g->z->rank ||
-      !_nzZBDWriteStr( bf, nzFuncTypeStr( &g->func ) ) ||
-      !_nzZBDWriteDoubles( bf, g->func.prm, nzFuncPrmNum( &g->func ) ) ||
-      !_nzZBDWriteStr( bf, !nzDynIsNone( &g->dyn ) ? nzDynTypeStr( &g->dyn ) : NULL ) ||
-      !_nzZBDWriteDoubles( bf, g->dyn.prm, !nzDynIsNone( &g->dyn ) ? nzDynPrmNum( &g->dyn ) : 0 ) ||
-      !_nzZBDWriteStr( bf, !nzLossIsNone( &g->loss ) ? nzLossTypeStr( &g->loss ) : NULL ) ||
-      !_nzZBDWriteDoubles( bf, g->loss.prm, !nzLossIsNone( &g->loss ) ? nzLossPrmNum( &g->loss ) : 0 ) ||
-      zBinFileDoubleFWrite( bf, g->dropout ) < 1 ||
+      !_nzZBDWriteStr( bf, as_input ? "identity" : nzFuncTypeStr( &g->func ) ) ||
+      !_nzZBDWriteDoubles( bf, g->func.prm, as_input ? 0 : nzFuncPrmNum( &g->func ) ) ||
+      !_nzZBDWriteStr( bf, dyn ? nzDynTypeStr( &g->dyn ) : NULL ) ||
+      !_nzZBDWriteDoubles( bf, g->dyn.prm, dyn ? nzDynPrmNum( &g->dyn ) : 0 ) ||
+      !_nzZBDWriteStr( bf, loss ? nzLossTypeStr( &g->loss ) : NULL ) ||
+      !_nzZBDWriteDoubles( bf, g->loss.prm, loss ? nzLossPrmNum( &g->loss ) : 0 ) ||
+      zBinFileDoubleFWrite( bf, as_input ? 0 : g->dropout ) < 1 ||
       zBinFileIntFWrite( bf, g->dropout_unit ) < 1 ||
-      zBinFileIntFWrite( bf, g->rls ? 1 : 0 ) < 1 ) return false;
-  if( g->rls && ( zBinFileDoubleFWrite( bf, g->rls->lambda ) < 1 || zBinFileDoubleFWrite( bf, g->rls->delta ) < 1 ) )
+      zBinFileIntFWrite( bf, rls ? 1 : 0 ) < 1 ) return false;
+  if( rls && ( zBinFileDoubleFWrite( bf, g->rls->lambda ) < 1 || zBinFileDoubleFWrite( bf, g->rls->delta ) < 1 ) )
     return false;
   return zBinFileIntArrayFWrite( bf, zIndexBufNC(g->id), n ) == (size_t)n &&
          zBinFileIntFWrite( bf, g->id_next ) == 1 &&
@@ -119,7 +144,7 @@ static bool _nzGanglionFWriteZBD(zBinFile *bf, const nzGanglion *g)
 }
 
 /* write a nerve. */
-static bool _nzNerveFWriteZBD(zBinFile *bf, const nzNet *net, const nzNerve *nerve)
+static bool _nzNerveFWriteZBD(zBinFile *bf, const nzNet *net, const _nzZBDSel *sel, const nzNerve *nerve)
 {
   char buf[BUFSIZ];
   int nsp;
@@ -128,7 +153,7 @@ static bool _nzNerveFWriteZBD(zBinFile *bf, const nzNet *net, const nzNerve *ner
       !_nzZBDWriteStr( bf, zNamePtr(nerve->src) ) ||
       !_nzZBDWriteStr( bf, zNamePtr(nerve->dst) ) ||
       zBinFileIntFWrite( bf, nerve->delay ) < 1 ||
-      !_nzZBDWriteStr( bf, _nzSynapseFileName( net, nerve->syn, buf, BUFSIZ ) ) ||
+      !_nzZBDWriteStr( bf, _nzZBDSynapseName( net, sel, nerve->syn, buf, BUFSIZ ) ) ||
       zBinFileIntFWrite( bf, nerve->transpose ? 1 : 0 ) < 1 ||
       zBinFileIntFWrite( bf, nerve->type ) < 1 ) return false;
   if( nerve->type != NZ_NERVE_CONV ) return true;
@@ -151,7 +176,7 @@ static bool _nzZBDWriteRecord(zBinFile *bf, const char *owner, const char *item,
 }
 
 /* records of tensors other than weights; count them if bf is the null pointer. */
-static int _nzNetFWriteZBDRecord(zBinFile *bf, const nzNet *net, int flags)
+static int _nzNetFWriteZBDRecord(zBinFile *bf, const nzNet *net, const _nzZBDSel *sel, int flags)
 {
   char buf[BUFSIZ];
   nzGanglion *g;
@@ -163,6 +188,7 @@ static int _nzNetFWriteZBDRecord(zBinFile *bf, const nzNet *net, int flags)
   n++;\
 } while(0)
   for( i=1; i<net->ganglion_num; i++ ){
+    if( _nzZBDSelGanglion( sel, i ) != _NZ_ZBD_SEL_YES ) continue; /* no record of an input */
     g = net->ganglion[i];
     if( g->loss_weight ) _NZ_ZBD_RECORD( zNamePtr(g), "lossweight", g->loss_weight );
     if( ( flags & NZ_SAVE_LEARNING ) && g->rls ) _NZ_ZBD_RECORD( zNamePtr(g), "P", g->rls->P );
@@ -170,8 +196,9 @@ static int _nzNetFWriteZBDRecord(zBinFile *bf, const nzNet *net, int flags)
   }
   if( flags & NZ_SAVE_LEARNING )
     for( i=0; i<net->synapse_num; i++ ){
+      if( !_nzZBDSelSynapse( sel, i ) ) continue;
       syn = net->synapse[i];
-      _nzSynapseFileName( net, syn, buf, BUFSIZ );
+      _nzZBDSynapseName( net, sel, syn, buf, BUFSIZ );
       if( syn->m ) _NZ_ZBD_RECORD( buf, "m", syn->m );
       if( syn->v ) _NZ_ZBD_RECORD( buf, "v", syn->v );
     }
@@ -179,11 +206,11 @@ static int _nzNetFWriteZBDRecord(zBinFile *bf, const nzNet *net, int flags)
   return n;
 }
 
-/* write a network to an opened binary file. */
-bool _nzNetFWriteZBD(zBinFile *bf, const nzNet *net, int flags)
+/* write a network or a selected part of it to an opened binary file. */
+static bool _nzNetFWriteZBD(zBinFile *bf, const nzNet *net, const _nzZBDSel *sel, int flags)
 {
   char buf[BUFSIZ];
-  int i;
+  int i, n;
 
   zBinFileInfoSet( bf, NZ_ZBD_VERSION, endian_check(), sizeof(int), sizeof(long) );
   if( zBinFileHeaderFWrite( bf ) == 0 ||
@@ -191,22 +218,30 @@ bool _nzNetFWriteZBD(zBinFile *bf, const nzNet *net, int flags)
       zBinFileIntFWrite( bf, flags ) < 1 ||
       !_nzNetFWriteZBDNet( bf, net, flags ) ) return false;
   /* ganglia except the constant ganglion for biases */
-  if( zBinFileIntFWrite( bf, net->ganglion_num > 0 ? net->ganglion_num - 1 : 0 ) < 1 ) return false;
+  for( n=0, i=1; i<net->ganglion_num; i++ )
+    if( _nzZBDSelGanglion( sel, i ) ) n++;
+  if( zBinFileIntFWrite( bf, n ) < 1 ) return false;
   for( i=1; i<net->ganglion_num; i++ )
-    if( !_nzGanglionFWriteZBD( bf, net->ganglion[i] ) ) return false;
+    if( _nzZBDSelGanglion( sel, i ) &&
+        !_nzGanglionFWriteZBD( bf, net->ganglion[i], _nzZBDSelGanglion( sel, i ) == _NZ_ZBD_SEL_INPUT ) ) return false;
   /* synapses */
-  if( zBinFileIntFWrite( bf, net->synapse_num ) < 1 ) return false;
+  for( n=i=0; i<net->synapse_num; i++ )
+    if( _nzZBDSelSynapse( sel, i ) ) n++;
+  if( zBinFileIntFWrite( bf, n ) < 1 ) return false;
   for( i=0; i<net->synapse_num; i++ )
-    if( !_nzZBDWriteStr( bf, _nzSynapseFileName( net, net->synapse[i], buf, BUFSIZ ) ) ||
-        zBinFileDoubleFWrite( bf, net->synapse[i]->rate_scale ) < 1 ||
-        !zTensorFWriteZBD( bf, net->synapse[i]->w ) ) return false;
+    if( _nzZBDSelSynapse( sel, i ) &&
+        ( !_nzZBDWriteStr( bf, _nzZBDSynapseName( net, sel, net->synapse[i], buf, BUFSIZ ) ) ||
+          zBinFileDoubleFWrite( bf, net->synapse[i]->rate_scale ) < 1 ||
+          !zTensorFWriteZBD( bf, net->synapse[i]->w ) ) ) return false;
   /* nerves */
-  if( zBinFileIntFWrite( bf, net->nerve_num ) < 1 ) return false;
+  for( n=i=0; i<net->nerve_num; i++ )
+    if( _nzZBDSelNerve( sel, i ) ) n++;
+  if( zBinFileIntFWrite( bf, n ) < 1 ) return false;
   for( i=0; i<net->nerve_num; i++ )
-    if( !_nzNerveFWriteZBD( bf, net, net->nerve[i] ) ) return false;
+    if( _nzZBDSelNerve( sel, i ) && !_nzNerveFWriteZBD( bf, net, sel, net->nerve[i] ) ) return false;
   /* other records */
-  return zBinFileIntFWrite( bf, _nzNetFWriteZBDRecord( NULL, net, flags ) ) == 1 &&
-         _nzNetFWriteZBDRecord( bf, net, flags ) >= 0;
+  return zBinFileIntFWrite( bf, _nzNetFWriteZBDRecord( NULL, net, sel, flags ) ) == 1 &&
+         _nzNetFWriteZBDRecord( bf, net, sel, flags ) >= 0;
 }
 
 /* write a network to a binary file. */
@@ -216,7 +251,7 @@ bool nzNetWriteZBD(const nzNet *net, const char *filename, int flags)
   bool ret;
 
   if( !zBinFileOpen( &bf, filename, "wb" ) ) return false;
-  ret = _nzNetFWriteZBD( &bf, net, flags );
+  ret = _nzNetFWriteZBD( &bf, net, NULL, flags );
   zBinFileClose( &bf );
   if( !ret ) ZRUNERROR( NZ_ERR_ZBD_FORMAT, filename );
   return ret;
@@ -474,24 +509,112 @@ nzNet *nzNetReadZBD(nzNet *net, const char *filename)
 }
 
 /* ********************************************************** */
-/* clone
+/* clone and pick
  * ********************************************************** */
 
-/* clone a network through a temporary binary file. */
-nzNet *nzNetClone(const nzNet *net, nzNet *clone)
+/* copy a network or a selected part of it through a ZBD data on memory. */
+static nzNet *_nzNetCopyZBD(const nzNet *net, const _nzZBDSel *sel, nzNet *copy)
 {
   zBinFile bf;
 
-  nzNetInit( clone );
-  if( !( bf._fp = tmpfile() ) ){
-    ZOPENERROR( "(temporary file)" );
+  nzNetInit( copy );
+  if( !zBinFileOpenMem( &bf ) ) return NULL;
+  if( _nzNetFWriteZBD( &bf, net, sel, NZ_SAVE_LEARNING | NZ_SAVE_STATE ) ){
+    zBinFileRewind( &bf );
+    copy = _nzNetFReadZBD( &bf, copy );
+  } else
+    copy = NULL;
+  zBinFileClose( &bf );
+  return copy;
+}
+
+/* clone a network. */
+nzNet *nzNetClone(const nzNet *net, nzNet *clone)
+{
+  return _nzNetCopyZBD( net, NULL, clone );
+}
+
+/* the index of a ganglion that can be an end of a picked network. */
+static int _nzNetPickGanglionIndex(const nzNet *net, const nzGanglion *g)
+{
+  int i;
+
+  for( i=0; i<net->ganglion_num; i++ )
+    if( net->ganglion[i] == g ) break;
+  if( i == net->ganglion_num ){
+    ZRUNERROR( NZ_ERR_PICK_GANGLION, g ? zName(g) : "(null)" );
+    return -1;
+  }
+  if( i == 0 ){
+    ZRUNERROR( NZ_ERR_PICK_BIAS, zName(g) );
+    return -1;
+  }
+  return i;
+}
+
+/* select the part of a network from inputs to outputs. */
+static bool _nzNetPickSelect(const nzNet *net, nzGanglion *in[], int in_num, nzGanglion *out[], int out_num, _nzZBDSel *sel, int *stack)
+{
+  nzGanglion *g;
+  nzNerve *nerve;
+  int i, j, k, top = 0;
+
+  for( i=0; i<in_num; i++ ){
+    if( ( k = _nzNetPickGanglionIndex( net, in[i] ) ) < 0 ) return false;
+    sel->ganglion[k] = _NZ_ZBD_SEL_INPUT;
+  }
+  for( i=0; i<out_num; i++ ){
+    if( ( k = _nzNetPickGanglionIndex( net, out[i] ) ) < 0 ) return false;
+    if( sel->ganglion[k] ) continue;
+    sel->ganglion[k] = _NZ_ZBD_SEL_YES;
+    stack[top++] = k;
+  }
+  /* trace nerves backward from the outputs, and stop at the inputs */
+  while( top > 0 ){
+    g = net->ganglion[stack[--top]];
+    for( i=0; i<g->_in_num; i++ ){
+      nerve = g->_in[i];
+      for( j=0; net->nerve[j]!=nerve; j++ );
+      sel->nerve[j] = true;
+      for( j=0; net->synapse[j]!=nerve->syn; j++ );
+      sel->synapse[j] = true;
+      for( k=1; k<net->ganglion_num; k++ )
+        if( net->ganglion[k] == nerve->src ) break;
+      if( k == net->ganglion_num || sel->ganglion[k] ) continue; /* the constant ganglion or visited */
+      sel->ganglion[k] = _NZ_ZBD_SEL_YES;
+      stack[top++] = k;
+    }
+  }
+  return true;
+}
+
+/* pick a part of a network from inputs to outputs. */
+nzNet *nzNetPick(const nzNet *net, nzGanglion *in[], int in_num, nzGanglion *out[], int out_num, nzNet *sub)
+{
+  _nzZBDSel sel;
+  int *stack;
+
+  nzNetInit( sub );
+  if( out_num < 1 ){
+    ZRUNERROR( NZ_ERR_PICK_NO_OUTPUT );
     return NULL;
   }
-  if( _nzNetFWriteZBD( &bf, net, NZ_SAVE_LEARNING | NZ_SAVE_STATE ) ){
-    rewind( bf._fp );
-    clone = _nzNetFReadZBD( &bf, clone );
+  sel.ganglion = zAllocZero( char, net->ganglion_num );
+  sel.nerve = zAllocZero( bool, net->nerve_num );
+  sel.synapse = zAllocZero( bool, net->synapse_num );
+  stack = zAlloc( int, net->ganglion_num );
+  if( ( net->ganglion_num > 0 && ( !sel.ganglion || !stack ) ) ||
+      ( net->nerve_num > 0 && !sel.nerve ) || ( net->synapse_num > 0 && !sel.synapse ) ){
+    ZALLOCERROR();
+    sub = NULL;
   } else
-    clone = NULL;
-  zBinFileClose( &bf );
-  return clone;
+  if( !_nzNetPickSelect( net, in, in_num, out, out_num, &sel, stack ) )
+    sub = NULL;
+  else
+    sub = _nzNetCopyZBD( net, &sel, sub );
+  zFree( sel.ganglion );
+  zFree( sel.nerve );
+  zFree( sel.synapse );
+  zFree( stack );
+  return sub;
 }

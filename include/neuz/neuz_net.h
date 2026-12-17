@@ -426,6 +426,7 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   nzGanglion *findGanglion(const char *name) const;
   nzNerve *findNerve(const char *name) const;
   nzSynapse *findSynapse(const char *name) const;
+  int copySynapse(const nzNet *src);
   nzGanglion *addGanglion(const char *name, int n, const char *func);
   nzGanglion *addGanglion(const char *name, int n, int spatial_num, const int spatial[], const char *func);
   nzGanglion *addGanglionConv(const char *name, int n, nzGanglion *src, const int ksize[], const int stride[], const int pad[], const char *func);
@@ -481,6 +482,8 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   bool writeZBD(const char *filename, int flags) const;
   nzNet *clone(nzNet *clone) const;
   nzNet *clone(nzNet &clone) const;
+  nzNet *pick(nzGanglion *in[], int in_num, nzGanglion *out[], int out_num, nzNet *sub) const;
+  nzNet *pick(nzGanglion *in[], int in_num, nzGanglion *out[], int out_num, nzNet &sub) const;
 #endif /* __cplusplus */
 };
 
@@ -509,6 +512,22 @@ __NEUZ_EXPORT void nzNetDestroy(nzNet *net);
 __NEUZ_EXPORT nzGanglion *nzNetFindGanglion(const nzNet *net, const char *name);
 __NEUZ_EXPORT nzNerve *nzNetFindNerve(const nzNet *net, const char *name);
 __NEUZ_EXPORT nzSynapse *nzNetFindSynapse(const nzNet *net, const char *name);
+
+/*! \brief copy weights of synapses from a network to another.
+ *
+ * nzNetCopySynapse() copies the weights of synapses of a network \a src to those of the corresponding
+ * synapses of another network \a dest. A nerve of \a dest corresponds to a nerve of \a src that has the
+ * same type, the same delay, and the source and the destination ganglia of the same names (the first one
+ * if there are many), and the synapse of the former corresponds to that of the latter. The biases
+ * correspond in the same way, since every network has the constant ganglion for biases of the same name.
+ * Synapses of \a dest without corresponding synapses are not changed. The optimizer states are not
+ * copied.
+ * \return
+ * nzNetCopySynapse() returns the number of the synapses of \a dest whose weights are copied. If a
+ * synapse of \a dest corresponds to synapses of different shapes or to more than one synapse of \a src,
+ * it returns -1 without changing \a dest.
+ */
+__NEUZ_EXPORT int nzNetCopySynapse(nzNet *dest, const nzNet *src);
 
 /*! \brief add a ganglion to a network.
  *
@@ -969,19 +988,27 @@ __NEUZ_EXPORT bool nzNetWriteZTK(const nzNet *net, const char *filename, int fla
  * nzNetWriteZBD() writes a whole network \a net to a binary file \a filename based on the ZBD format of
  * ZEDA. \a flags is the same with nzNetFPrintZTK(). The capacities are not saved.
  * nzNetReadZBD() creates a network \a net from a binary file \a filename.
- * nzNetClone() creates a deep copy \a clone of \a net through a temporary binary file, including the
+ * nzNetClone() creates a deep copy \a clone of \a net through binary data on memory, including the
  * states of learning and the internal states (but not the capacities and the history).
- * nzNetReadZBD() and nzNetClone() initialize \a net and \a clone, respectively, by nzNetInit() at
- * first, which does not destroy the former contents, and destroy them if they fail.
+ * nzNetPick() creates a network \a sub that is a copy of a part of \a net from \a in_num ganglia \a in
+ * to \a out_num ganglia \a out. It traces the nerves backward from \a out, and stops at \a in. \a sub
+ * has the ganglia, the nerves and the synapses that are traced, with the same contents as nzNetClone().
+ * The ganglia \a in are input ganglia of \a sub without the incoming nerves and the bias. Input ganglia
+ * of \a net that are reached without passing \a in are also input ganglia of \a sub. Hence, \a in can
+ * be omitted by giving zero to \a in_num if the part to be picked starts from input ganglia of \a net.
+ * nzNetReadZBD(), nzNetClone() and nzNetPick() initialize \a net, \a clone and \a sub, respectively,
+ * by nzNetInit() at first, which does not destroy the former contents, and destroy them if they fail.
  * \return
  * nzNetWriteZBD() returns the true value if it succeeds, or the false value otherwise.
- * nzNetReadZBD() and nzNetClone() return \a net and \a clone, respectively, or the null pointer if
- * they fail.
+ * nzNetReadZBD(), nzNetClone() and nzNetPick() return \a net, \a clone and \a sub, respectively, or
+ * the null pointer if they fail. nzNetPick() fails if \a in or \a out includes a ganglion that does
+ * not belong to \a net or the constant ganglion for biases, or if \a out_num is less than one.
  */
 #define NZ_ZBD_VERSION 1
 __NEUZ_EXPORT bool nzNetWriteZBD(const nzNet *net, const char *filename, int flags);
 __NEUZ_EXPORT nzNet *nzNetReadZBD(nzNet *net, const char *filename);
 __NEUZ_EXPORT nzNet *nzNetClone(const nzNet *net, nzNet *clone);
+__NEUZ_EXPORT nzNet *nzNetPick(const nzNet *net, nzGanglion *in[], int in_num, nzGanglion *out[], int out_num, nzNet *sub);
 
 #ifdef __cplusplus
 inline nzNet::nzNet(){ nzNetInit( this ); }
@@ -1000,6 +1027,7 @@ inline bool nzNet::capacityIsLocked() const { return nzNetCapacityIsLocked( this
 inline nzGanglion *nzNet::findGanglion(const char *name) const { return nzNetFindGanglion( this, name ); }
 inline nzNerve *nzNet::findNerve(const char *name) const { return nzNetFindNerve( this, name ); }
 inline nzSynapse *nzNet::findSynapse(const char *name) const { return nzNetFindSynapse( this, name ); }
+inline int nzNet::copySynapse(const nzNet *src){ return nzNetCopySynapse( this, src ); }
 inline nzGanglion *nzNet::addGanglion(const char *name, int n, const char *func){ return nzNetAddGanglion( this, name, n, 0, NULL, func ); }
 inline nzGanglion *nzNet::addGanglion(const char *name, int n, int spatial_num, const int spatial[], const char *func){ return nzNetAddGanglion( this, name, n, spatial_num, spatial, func ); }
 inline nzGanglion *nzNet::addGanglionConv(const char *name, int n, nzGanglion *src, const int ksize[], const int stride[], const int pad[], const char *func){ return nzNetAddGanglionConv( this, name, n, src, ksize, stride, pad, func ); }
@@ -1058,6 +1086,8 @@ inline nzNet *nzNet::readZBD(const char *filename){ return nzNetReadZBD( this, f
 inline bool nzNet::writeZBD(const char *filename, int flags = NZ_SAVE_LEARNING) const { return nzNetWriteZBD( this, filename, flags ); }
 inline nzNet *nzNet::clone(nzNet *clone) const { return nzNetClone( this, clone ); }
 inline nzNet *nzNet::clone(nzNet &clone) const { return nzNetClone( this, &clone ); }
+inline nzNet *nzNet::pick(nzGanglion *in[], int in_num, nzGanglion *out[], int out_num, nzNet *sub) const { return nzNetPick( this, in, in_num, out, out_num, sub ); }
+inline nzNet *nzNet::pick(nzGanglion *in[], int in_num, nzGanglion *out[], int out_num, nzNet &sub) const { return nzNetPick( this, in, in_num, out, out_num, &sub ); }
 #endif /* __cplusplus */
 
 __END_DECLS

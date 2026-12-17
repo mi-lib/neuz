@@ -59,6 +59,11 @@
 #define NZ_ERR_FUNCGRAD_NONE       "no derivative of the output function has been accumulated in %s"
 #define NZ_ERR_NO_MOTHER           "no neuron of %s can be divided"
 #define NZ_ERR_DROPOUT_SOURCE      "dropout cannot be applied to an input or a constant ganglion %s"
+#define NZ_ERR_COPY_SHAPE          "shape of synapse of nerve %s<-%s differs from that of the corresponding synapse"
+#define NZ_ERR_COPY_AMBIGUOUS      "synapse of nerve %s<-%s corresponds to more than one synapse"
+#define NZ_ERR_PICK_GANGLION       "%s is not a ganglion of the network to be picked"
+#define NZ_ERR_PICK_BIAS           "the constant ganglion %s cannot be an end of a picked network"
+#define NZ_ERR_PICK_NO_OUTPUT      "no output ganglion is given to pick a network"
 
 /* warning messages */
 
