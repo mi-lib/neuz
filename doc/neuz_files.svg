@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="680" height="460" viewBox="0 0 680 460">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="632" viewBox="0 0 880 632">
   <title>neuZ: files</title>
-  <desc>Headers include each other from neuz_misc.h up to neuz.h. Each header is implemented by the sources on its right.</desc>
+  <desc>An arrow from a header to another means that the former includes the latter. Each header is implemented by the source in its lower strip; neuz_net.h is implemented by the sources on the right. The internal headers neuz_synapse_internal.h, neuz_ganglion_internal.h, neuz_nerve_internal.h and neuz_net_internal.h follow the same layers.</desc>
   <style>
     text { font-family: sans-serif; font-size: 12px; }
     .t { font-size: 14px; }
@@ -24,41 +24,49 @@
     </marker>
   </defs>
 
-  <!-- headers (an arrow means "includes") -->
-  <g class="hdr"><rect x="40" y="20" width="170" height="44" rx="6"/><text class="th c" x="125" y="35">neuz.h</text><text class="ts c" x="125" y="52">included by users</text></g>
-  <g class="hdr"><rect x="40" y="80" width="170" height="44" rx="6"/><text class="th c" x="125" y="95">neuz_net.h</text><text class="ts c" x="125" y="112">nzNet and its parts</text></g>
-  <g class="hdr"><rect x="40" y="140" width="170" height="44" rx="6"/><text class="th c" x="125" y="155">neuz_trainer.h</text><text class="ts c" x="125" y="172">nzTrainer</text></g>
-  <g class="hdr"><rect x="40" y="200" width="170" height="44" rx="6"/><text class="th c" x="125" y="215">neuz_loss.h</text><text class="ts c" x="125" y="232">nzLoss, nzLossCom</text></g>
-  <g class="hdr"><rect x="40" y="260" width="170" height="44" rx="6"/><text class="th c" x="125" y="275">neuz_dyn.h</text><text class="ts c" x="125" y="292">nzDyn, nzDynCom</text></g>
-  <g class="hdr"><rect x="40" y="320" width="170" height="44" rx="6"/><text class="th c" x="125" y="335">neuz_func.h</text><text class="ts c" x="125" y="352">nzFunc, nzFuncCom</text></g>
-  <g class="hdr"><rect x="40" y="380" width="170" height="44" rx="6"/><text class="th c" x="125" y="395">neuz_misc.h</text><text class="ts c" x="125" y="412">export, errmsg</text></g>
-  <line class="arr" x1="125" y1="64" x2="125" y2="78"/>
-  <line class="arr" x1="125" y1="124" x2="125" y2="138"/>
-  <line class="arr" x1="125" y1="184" x2="125" y2="198"/>
-  <line class="arr" x1="125" y1="244" x2="125" y2="258"/>
-  <line class="arr" x1="125" y1="304" x2="125" y2="318"/>
-  <line class="arr" x1="125" y1="364" x2="125" y2="378"/>
-
-  <!-- sources of the lower layers -->
-  <g class="src"><rect x="230" y="140" width="160" height="44" rx="6"/><text class="th c" x="310" y="155">neuz_trainer.c</text><text class="ts c" x="310" y="172">optimizers, schedules</text></g>
-  <g class="src"><rect x="230" y="200" width="160" height="44" rx="6"/><text class="th c" x="310" y="215">neuz_loss.c</text><text class="ts c" x="310" y="232">table of losses</text></g>
-  <g class="src"><rect x="230" y="260" width="160" height="44" rx="6"/><text class="th c" x="310" y="275">neuz_dyn.c</text><text class="ts c" x="310" y="292">table of dynamics</text></g>
-  <g class="src"><rect x="230" y="320" width="160" height="44" rx="6"/><text class="th c" x="310" y="335">neuz_func.c</text><text class="ts c" x="310" y="352">table of functions</text></g>
-  <g class="src"><rect x="230" y="380" width="160" height="44" rx="6"/><text class="th c" x="310" y="395">neuz_misc.c</text><text class="ts c" x="310" y="412">numerical derivative</text></g>
-  <line class="leader" x1="210" y1="162" x2="230" y2="162"/>
-  <line class="leader" x1="210" y1="222" x2="230" y2="222"/>
-  <line class="leader" x1="210" y1="282" x2="230" y2="282"/>
-  <line class="leader" x1="210" y1="342" x2="230" y2="342"/>
-  <line class="leader" x1="210" y1="402" x2="230" y2="402"/>
+  <!-- headers and their sources (an arrow means "includes") -->
+  <g class="hdr"><rect x="40" y="20" width="170" height="60" rx="6"/><text class="th c" x="125" y="42">neuz.h</text><text class="ts c" x="125" y="60">included by users</text></g>
+  <g class="hdr"><rect x="40" y="96" width="170" height="60" rx="6"/><text class="th c" x="125" y="118">neuz_net.h</text><text class="ts c" x="125" y="136">nzNet</text></g>
+  <g class="hdr"><rect x="40" y="172" width="170" height="60" rx="6"/><text class="th c" x="125" y="185">neuz_nerve.h</text><text class="ts c" x="125" y="201">nzNerve, nzNerveCom</text></g>
+  <g class="src"><rect x="46" y="212" width="158" height="16" rx="3"/><text class="tn l" x="52" y="220">neuz_nerve.c</text><text class="ts r" x="198" y="220">kernels</text></g>
+  <g class="hdr"><rect x="420" y="172" width="170" height="60" rx="6"/><text class="th c" x="505" y="185">neuz_trainer.h</text><text class="ts c" x="505" y="201">nzTrainer</text></g>
+  <g class="src"><rect x="426" y="212" width="158" height="16" rx="3"/><text class="tn l" x="432" y="220">neuz_trainer.c</text><text class="ts r" x="578" y="220">optimizers</text></g>
+  <g class="hdr"><rect x="40" y="248" width="170" height="60" rx="6"/><text class="th c" x="125" y="261">neuz_ganglion.h</text><text class="ts c" x="125" y="277">nzGanglion, nzRLS</text></g>
+  <g class="src"><rect x="46" y="288" width="158" height="16" rx="3"/><text class="tn l" x="52" y="296">neuz_ganglion.c</text></g>
+  <g class="hdr"><rect x="40" y="324" width="170" height="60" rx="6"/><text class="th c" x="125" y="337">neuz_synapse.h</text><text class="ts c" x="125" y="353">nzSynapse</text></g>
+  <g class="src"><rect x="46" y="364" width="158" height="16" rx="3"/><text class="tn l" x="52" y="372">neuz_synapse.c</text></g>
+  <g class="hdr"><rect x="230" y="324" width="170" height="60" rx="6"/><text class="th c" x="315" y="337">neuz_combine.h</text><text class="ts c" x="315" y="353">nzCombineCom</text></g>
+  <g class="src"><rect x="236" y="364" width="158" height="16" rx="3"/><text class="tn l" x="242" y="372">neuz_combine.c</text></g>
+  <g class="hdr"><rect x="420" y="324" width="170" height="60" rx="6"/><text class="th c" x="505" y="337">neuz_loss.h</text><text class="ts c" x="505" y="353">nzLoss, nzLossCom</text></g>
+  <g class="src"><rect x="426" y="364" width="158" height="16" rx="3"/><text class="tn l" x="432" y="372">neuz_loss.c</text><text class="ts r" x="578" y="372">table</text></g>
+  <g class="hdr"><rect x="420" y="400" width="170" height="60" rx="6"/><text class="th c" x="505" y="413">neuz_dyn.h</text><text class="ts c" x="505" y="429">nzDyn, nzDynCom</text></g>
+  <g class="src"><rect x="426" y="440" width="158" height="16" rx="3"/><text class="tn l" x="432" y="448">neuz_dyn.c</text><text class="ts r" x="578" y="448">table</text></g>
+  <g class="hdr"><rect x="420" y="476" width="170" height="60" rx="6"/><text class="th c" x="505" y="489">neuz_func.h</text><text class="ts c" x="505" y="505">nzFunc, nzFuncCom</text></g>
+  <g class="src"><rect x="426" y="516" width="158" height="16" rx="3"/><text class="tn l" x="432" y="524">neuz_func.c</text><text class="ts r" x="578" y="524">table</text></g>
+  <g class="hdr"><rect x="230" y="552" width="170" height="60" rx="6"/><text class="th c" x="315" y="565">neuz_misc.h</text><text class="ts c" x="315" y="581">export, errmsg</text></g>
+  <g class="src"><rect x="236" y="592" width="158" height="16" rx="3"/><text class="tn l" x="242" y="600">neuz_misc.c</text><text class="ts r" x="388" y="600">derivative</text></g>
+  <line class="arr" x1="125" y1="80" x2="125" y2="94"/>
+  <line class="arr" x1="125" y1="156" x2="125" y2="170"/>
+  <line class="arr" x1="190" y1="156" x2="480" y2="170"/>
+  <line class="arr" x1="125" y1="232" x2="125" y2="246"/>
+  <line class="arr" x1="505" y1="232" x2="505" y2="322"/>
+  <line class="arr" x1="125" y1="308" x2="125" y2="322"/>
+  <line class="arr" x1="165" y1="308" x2="290" y2="322"/>
+  <line class="arr" x1="195" y1="308" x2="465" y2="322"/>
+  <line class="arr" x1="505" y1="384" x2="505" y2="398"/>
+  <line class="arr" x1="505" y1="460" x2="505" y2="474"/>
+  <line class="arr" x1="470" y1="536" x2="350" y2="550"/>
+  <line class="arr" x1="315" y1="384" x2="315" y2="550"/>
+  <line class="arr" x1="125" y1="384" x2="280" y2="550"/>
 
   <!-- sources of nzNet -->
-  <g class="grp"><rect x="410" y="80" width="230" height="344" rx="12"/><text class="th c" x="525" y="100">implementation of nzNet</text></g>
-  <line class="leader" x1="210" y1="102" x2="410" y2="102"/>
-  <g class="src"><rect x="422" y="120" width="206" height="32" rx="4"/><text class="tn l" x="430" y="136">neuz_net.c</text><text class="ts r" x="620" y="136">build, settings</text></g>
-  <g class="src"><rect x="422" y="162" width="206" height="32" rx="4"/><text class="tn l" x="430" y="178">neuz_net_update.c</text><text class="ts r" x="620" y="178">time step</text></g>
-  <g class="src"><rect x="422" y="204" width="206" height="32" rx="4"/><text class="tn l" x="430" y="220">neuz_net_train.c</text><text class="ts r" x="620" y="220">learning</text></g>
-  <g class="src"><rect x="422" y="246" width="206" height="32" rx="4"/><text class="tn l" x="430" y="262">neuz_net_restruct.c</text><text class="ts r" x="620" y="262">structure</text></g>
-  <g class="src"><rect x="422" y="288" width="206" height="32" rx="4"/><text class="tn l" x="430" y="304">neuz_net_ztk.c</text><text class="ts r" x="620" y="304">ZTK I/O</text></g>
-  <g class="src"><rect x="422" y="330" width="206" height="32" rx="4"/><text class="tn l" x="430" y="346">neuz_net_zbd.c</text><text class="ts r" x="620" y="346">binary I/O</text></g>
-  <g class="grp"><rect x="422" y="372" width="206" height="32" rx="4"/><text class="ts l" x="430" y="388">neuz_internal.h</text><text class="ts r" x="620" y="388">internal</text></g>
+  <g class="grp"><rect x="620" y="96" width="240" height="516" rx="12"/><text class="th c" x="740" y="116">implementation of nzNet</text></g>
+  <line class="leader" x1="210" y1="126" x2="620" y2="126"/>
+  <g class="src"><rect x="632" y="140" width="216" height="32" rx="4"/><text class="tn l" x="640" y="156">neuz_net.c</text><text class="ts r" x="840" y="156">build, settings</text></g>
+  <g class="src"><rect x="632" y="182" width="216" height="32" rx="4"/><text class="tn l" x="640" y="198">neuz_net_update.c</text><text class="ts r" x="840" y="198">time step</text></g>
+  <g class="src"><rect x="632" y="224" width="216" height="32" rx="4"/><text class="tn l" x="640" y="240">neuz_net_train.c</text><text class="ts r" x="840" y="240">learning</text></g>
+  <g class="src"><rect x="632" y="266" width="216" height="32" rx="4"/><text class="tn l" x="640" y="282">neuz_net_restruct.c</text><text class="ts r" x="840" y="282">structure</text></g>
+  <g class="src"><rect x="632" y="308" width="216" height="32" rx="4"/><text class="tn l" x="640" y="324">neuz_net_ztk.c</text><text class="ts r" x="840" y="324">ZTK I/O</text></g>
+  <g class="src"><rect x="632" y="350" width="216" height="32" rx="4"/><text class="tn l" x="640" y="366">neuz_net_zbd.c</text><text class="ts r" x="840" y="366">binary I/O</text></g>
+  <g class="grp"><rect x="632" y="392" width="216" height="32" rx="4"/><text class="ts l" x="640" y="408">neuz_*_internal.h</text><text class="ts r" x="840" y="408">for extension</text></g>
 </svg>

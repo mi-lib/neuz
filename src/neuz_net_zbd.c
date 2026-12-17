@@ -4,13 +4,13 @@
  * neuz_net_zbd - I/O of networks in binary files.
  */
 
-#include "neuz_internal.h"
+#include <neuz/neuz_net_internal.h>
 
 /* A binary file of a network is a ZBD file of ZEDA, the version field of whose header is the version of
  * the format of neuZ (NZ_ZBD_VERSION). It consists of
  *  - magic string "neuZ" and flags of what is saved,
  *  - settings of the network (name, time step, BPTT and optimizer),
- *  - ganglia except the constant ganglion for biases (name, type, shape, functions, RLS, IDs),
+ *  - ganglia except the constant ganglion for biases (name, type, shape, functions, combination, RLS, IDs),
  *  - synapses (name in the file, rate scale and weights),
  *  - nerves (name, source, destination, delay, synapse, transpose, type and convolution settings),
  *  - named records of tensors "owner/item" (lossweight, m, v, P and x).
@@ -112,8 +112,8 @@ static bool _nzNetFWriteZBDNet(zBinFile *bf, const nzNet *net, int flags)
 }
 
 /* write a ganglion. */
-/* A ganglion written as an input ganglion has the identity output function, and neither dynamics, loss,
- * dropout nor RLS learner. */
+/* A ganglion written as an input ganglion has the identity output function, the sum, and neither
+ * dynamics, loss, dropout nor RLS learner. */
 static bool _nzGanglionFWriteZBD(zBinFile *bf, const nzGanglion *g, bool as_input)
 {
   bool dyn, loss, rls;
@@ -129,6 +129,7 @@ static bool _nzGanglionFWriteZBD(zBinFile *bf, const nzGanglion *g, bool as_inpu
       zBinFileIntArrayFWrite( bf, g->z->shape, g->z->rank ) < (size_t)g->z->rank ||
       !_nzZBDWriteStr( bf, as_input ? "identity" : nzFuncTypeStr( &g->func ) ) ||
       !_nzZBDWriteDoubles( bf, g->func.prm, as_input ? 0 : nzFuncPrmNum( &g->func ) ) ||
+      !_nzZBDWriteStr( bf, nzCombineTypeStr( as_input ? &nz_combine_sum : g->combine ) ) ||
       !_nzZBDWriteStr( bf, dyn ? nzDynTypeStr( &g->dyn ) : NULL ) ||
       !_nzZBDWriteDoubles( bf, g->dyn.prm, dyn ? nzDynPrmNum( &g->dyn ) : 0 ) ||
       !_nzZBDWriteStr( bf, loss ? nzLossTypeStr( &g->loss ) : NULL ) ||
@@ -155,8 +156,8 @@ static bool _nzNerveFWriteZBD(zBinFile *bf, const nzNet *net, const _nzZBDSel *s
       zBinFileIntFWrite( bf, nerve->delay ) < 1 ||
       !_nzZBDWriteStr( bf, _nzZBDSynapseName( net, sel, nerve->syn, buf, BUFSIZ ) ) ||
       zBinFileIntFWrite( bf, nerve->transpose ? 1 : 0 ) < 1 ||
-      zBinFileIntFWrite( bf, nerve->type ) < 1 ) return false;
-  if( nerve->type != NZ_NERVE_CONV ) return true;
+      !_nzZBDWriteStr( bf, nzNerveTypeStr( nerve ) ) ) return false;
+  if( nerve->com != &nz_nerve_conv ) return true;
   nsp = nerve->src->z->rank - 1;
   return zBinFileIntFWrite( bf, nsp ) == 1 &&
          zBinFileIntArrayFWrite( bf, nerve->ksize, nsp ) == (size_t)nsp &&
@@ -298,7 +299,7 @@ static bool _nzNetFReadZBDNet(zBinFile *bf, nzNet *net)
 /* read a ganglion. */
 static bool _nzGanglionFReadZBD(zBinFile *bf, nzNet *net)
 {
-  char name[BUFSIZ], fname[BUFSIZ], dname[BUFSIZ], lname[BUFSIZ];
+  char name[BUFSIZ], fname[BUFSIZ], cname[BUFSIZ], dname[BUFSIZ], lname[BUFSIZ];
   double fprm[NZ_FUNC_PRM_NUM], dprm[NZ_DYN_PRM_MAX], lprm[NZ_LOSS_PRM_NUM], lambda, delta, dropout;
   int type, rank, *shape = NULL, rls, unit, n, i;
   nzGanglion *g;
@@ -317,6 +318,7 @@ static bool _nzGanglionFReadZBD(zBinFile *bf, nzNet *net)
   memset( lprm, 0, sizeof(lprm) );
   if( zBinFileIntArrayFRead( bf, shape, rank ) < (size_t)rank ||
       !_nzZBDReadStr( bf, fname, BUFSIZ ) || !_nzZBDReadDoubles( bf, fprm, NZ_FUNC_PRM_NUM ) ||
+      !_nzZBDReadStr( bf, cname, BUFSIZ ) ||
       !_nzZBDReadStr( bf, dname, BUFSIZ ) || !_nzZBDReadDoubles( bf, dprm, NZ_DYN_PRM_MAX ) ||
       !_nzZBDReadStr( bf, lname, BUFSIZ ) || !_nzZBDReadDoubles( bf, lprm, NZ_LOSS_PRM_NUM ) ||
       zBinFileDoubleFRead( bf, &dropout ) < 1 || zBinFileIntFRead( bf, &unit ) < 1 ||
@@ -326,6 +328,7 @@ static bool _nzGanglionFReadZBD(zBinFile *bf, nzNet *net)
   if( rls && ( zBinFileDoubleFRead( bf, &lambda ) < 1 || zBinFileDoubleFRead( bf, &delta ) < 1 ) ) goto TERMINATE;
   if( !( g = _nzNetAddGanglion( net, name, type, shape[0], rank-1, shape+1, NULL ) ) ||
       !_nzGanglionSetFunc( g, fname, fprm ) ||
+      !_nzGanglionSetCombine( g, cname ) ||
       ( dname[0] && !_nzGanglionSetDyn( g, dname, dprm ) ) ||
       ( lname[0] && !_nzGanglionSetLoss( g, lname, lprm ) ) ||
       ( rls && !_nzGanglionSetRLS( g, lambda, delta ) ) ) goto TERMINATE;
@@ -382,8 +385,9 @@ static nzSynapse *_nzNetFindSynapseZBD(const nzNet *net, const char *name)
 /* read a nerve. */
 static bool _nzNerveFReadZBD(zBinFile *bf, nzNet *net)
 {
-  char name[BUFSIZ], src[BUFSIZ], dst[BUFSIZ], synname[BUFSIZ];
-  int delay, transpose, type, nsp, *ksize = NULL;
+  char name[BUFSIZ], src[BUFSIZ], dst[BUFSIZ], synname[BUFSIZ], type[BUFSIZ];
+  const nzNerveCom *com;
+  int delay, transpose, nsp, *ksize = NULL;
   nzGanglion *gs, *gd;
   nzSynapse *syn;
   bool ret = false;
@@ -394,7 +398,8 @@ static bool _nzNerveFReadZBD(zBinFile *bf, nzNet *net)
       zBinFileIntFRead( bf, &delay ) < 1 ||
       !_nzZBDReadStr( bf, synname, BUFSIZ ) ||
       zBinFileIntFRead( bf, &transpose ) < 1 ||
-      zBinFileIntFRead( bf, &type ) < 1 ) return false;
+      !_nzZBDReadStr( bf, type, BUFSIZ ) ||
+      !( com = nzNerveQuery( type ) ) ) return false;
   if( !( gs = nzNetFindGanglion( net, src ) ) || !( gd = nzNetFindGanglion( net, dst ) ) ){
     ZRUNERROR( NZ_ERR_GANGLION_NOT_FOUND, gs ? dst : src );
     return false;
@@ -403,16 +408,15 @@ static bool _nzNerveFReadZBD(zBinFile *bf, nzNet *net)
     ZRUNERROR( NZ_ERR_SYNAPSE_NOT_FOUND, synname );
     return false;
   }
-  if( type == NZ_NERVE_CONV ){
+  if( com == &nz_nerve_conv ){
     if( zBinFileIntFRead( bf, &nsp ) < 1 || nsp != gs->z->rank - 1 || nsp < 1 ) return false;
     if( !( ksize = zAlloc( int, 3*nsp ) ) ){
       ZALLOCERROR();
       return false;
     }
     if( zBinFileIntArrayFRead( bf, ksize, 3*nsp ) < (size_t)(3*nsp) ) goto TERMINATE;
-  } else
-  if( type != NZ_NERVE_DENSE ) return false;
-  ret = _nzNetConnectGanglia( net, type, gs, gd, delay, ksize, ksize ? ksize+nsp : NULL, ksize ? ksize+2*nsp : NULL,
+  }
+  ret = _nzNetConnectGanglia( net, com, gs, gd, delay, ksize, ksize ? ksize+nsp : NULL, ksize ? ksize+2*nsp : NULL,
     syn, transpose ? true : false, name[0] ? name : NULL, NULL ) != NULL;
  TERMINATE:
   zFree( ksize );

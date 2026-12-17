@@ -10,366 +10,9 @@
 #define __NEUZ_NET_H__
 
 #include <neuz/neuz_trainer.h>
+#include <neuz/neuz_nerve.h>
 
 __BEGIN_DECLS
-
-/* ********************************************************** */
-/* synapse
- * ********************************************************** */
-
-/*! \struct nzSynapse
- * \brief synapse, namely, a tensor of weights shared by nerves.
- *
- * A synapse holds the weights \a w, the accumulated gradient \a g, and the states \a m and \a v of the
- * optimizer (the null pointers if not used). The weights of a dense nerve are a matrix whose rows and
- * columns correspond to the neurons of the destination and the source ganglia, respectively.
- * \a rate_scale multiplies the learning rate (0 to freeze the weights).
- * The members are not supposed to be modified directly except the values of the weights. Use
- * nzNetSetSynapseRateScale() to change \a rate_scale.
- */
-ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzSynapse ){
-  Z_NAMED_CLASS;
-  zTensor w;
-  zTensor g;
-  zTensor m, v;
-  double rate_scale;
-  int _ref;   /* number of nerves referring the synapse */
-  bool _rls;  /* the weights are updated by RLS */
-  int _mark;  /* mark for structural change */
-};
-
-#define nzSynapseW(s)              (s)->w
-#define nzSynapseRateScale(s)      (s)->rate_scale
-#define nzSynapseIsFrozen(s)       ( (s)->rate_scale == 0 )
-
-/*! \brief initialize weights of a synapse by random numbers.
- *
- * nzSynapseInitUniform() sets the weights of a synapse \a s for uniform random numbers in [\a min, \a max].
- * nzSynapseInitGlorot() sets the weights of a synapse \a syn for uniform random numbers in [-a, a],
- * where a = sqrt( 6 / ( \a fan_in + \a fan_out ) ).
- *  X. Glorot and Y. Bengio, Understanding the difficulty of training deep feedforward neural networks,
- *  International Conference on Artificial Intelligence and Statistics (AISTATS), pp. 249--256, 2010.
- * nzSynapseInitHe() sets them for uniform random numbers in [-a, a], where a = sqrt( 6 / \a fan_in ),
- * which has the variance 2 / \a fan_in for rectified linear units.
- *  K. He, X. Zhang, S. Ren and J. Sun, Delving deep into rectifiers: Surpassing human-level performance
- *  on ImageNet classification, IEEE International Conference on Computer Vision (ICCV), pp. 1026--1034,
- *  2015.
- */
-__NEUZ_EXPORT void nzSynapseInitGlorot(nzSynapse *syn, int fan_in, int fan_out);
-__NEUZ_EXPORT void nzSynapseInitHe(nzSynapse *syn, int fan_in);
-#define nzSynapseInitUniform(s,min,max) zTensorRandUniform( (s)->w, min, max )
-
-/* ********************************************************** */
-/* ganglion
- * ********************************************************** */
-
-/*! \brief types of ganglia. */
-enum{
-  NZ_GANGLION_NORMAL = 0, /*!< ganglion that receives nerves */
-  NZ_GANGLION_INPUT,      /*!< ganglion whose outputs are given from outside */
-  NZ_GANGLION_CONST,      /*!< ganglion of one neuron whose output is always 1 (bias) */
-};
-
-/*! \brief the name of the constant ganglion for biases, which every network has internally. It cannot
- * be used as the name of another ganglion. */
-#define NZ_BIAS_NAME "bias"
-
-/*! \brief units of dropout. */
-enum{
-  NZ_DROPOUT_ELEM = 0, /*!< each element */
-  NZ_DROPOUT_NEURON,   /*!< each neuron at all spatial positions together */
-  NZ_DROPOUT_GANGLION, /*!< the whole ganglion */
-};
-
-ZDECL_STRUCT( nzNerve );
-ZDECL_STRUCT( nzRLS );
-
-/*! \struct nzGanglion
- * \brief ganglion, namely, a group of neurons.
- *
- * A ganglion has the inputs \a z and the outputs \a y of its neurons as tensors of the shape (neuron,
- * spatial axes...). The first axis is the axis of neurons, which can be changed by inserting and
- * deleting neurons, and the other axes are spatial axes (e.g. the axes of an image for convolution).
- * A neuron is identified by an ID that is unique in the ganglion.
- * A ganglion without dynamics computes y = F(z) at the same time, where F is the output function.
- * A ganglion with dynamics has internal states \a x of the shape (state, neuron, spatial axes...), and
- * outputs y = F(x_0), so that it works as a delay in a loop.
- * A loss can be attached to a ganglion with the targets \a target.
- * \a dropout is the rate of dropout by the unit \a dropout_unit (see nzNetSetDropout()).
- * The members are not supposed to be accessed directly; use the macros and functions.
- */
-ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
-  Z_NAMED_CLASS;
-  int type;
-  zTensor z, y;
-  zTensor target, loss_weight;
-  nzFunc func;
-  nzDyn dyn;
-  zTensor x;
-  nzLoss loss;
-  nzRLS *rls;
-  double dropout;
-  int dropout_unit;
-  zIndex id;        /* IDs of neurons */
-  zIndex disabled;  /* flags of disabled neurons */
-  int id_next;      /* ID to be issued next */
-  /* internal workspace */
-  zTensorRing _yh, _zh, _xh; /* history */
-  zTensorRing _gyh;  /* adjoint of y in a window of BPTT */
-  zTensor _gz, _dy;  /* adjoint of z (or a tangent of z) and a tangent of y */
-  zTensor _gx, _gxn; /* adjoints of x at the current and the next time */
-  int _sp_num;       /* number of spatial positions */
-  int *_sp_off;      /* offsets of spatial positions */
-  nzNerve **_in;     /* incoming nerves */
-  int _in_num;
-  int _order;        /* index in the topological order */
-  zTensor _mask;     /* mask of dropout */
-  zTensorRing _mh;   /* history of masks of dropout in a window of BPTT */
-  zTensor _y0;       /* outputs before dropout (workspace) */
-  int _mark;         /* mark for structural change */
-  zTensor _funcgrad; /* sum of the derivatives of the output function (the null pointer if not used) */
-  int _funcgrad_count; /* number of the accumulated derivatives */
-#ifdef __cplusplus
-  int neuronNum() const;
-  int neuronCapacity() const;
-  int capacityLeft() const;
-  int rank() const;
-  int spatialNum() const;
-  bool hasDyn() const;
-  bool hasLoss() const;
-  bool isSource() const;
-  int neuronID(int pos) const;
-  int neuronPos(int id) const;
-  bool neuronIsDisabled(int pos) const;
-  bool setY(const zVec v);
-  bool getY(zVec v) const;
-  bool setTarget(const zVec v);
-  double yElem(int i) const;
-  void setYElem(int i, double val);
-  double targetElem(int i) const;
-  void setTargetElem(int i, double val);
-  double channelElem1D(int c, int i) const;
-  void setChannelElem1D(int c, int i, double val);
-  double targetChannelElem1D(int c, int i) const;
-  void setTargetChannelElem1D(int c, int i, double val);
-  double channelElem2D(int c, int i, int j) const;
-  void setChannelElem2D(int c, int i, int j, double val);
-  double targetChannelElem2D(int c, int i, int j) const;
-  void setTargetChannelElem2D(int c, int i, int j, double val);
-  bool convSpatialSize(const int ksize[], const int stride[], const int pad[], int spatial[]) const;
-  void initState();
-  zTensor gradY(zTensor view, int shape[], int stride[]) const;
-  bool disableNeuron(int id);
-  bool enableNeuron(int id);
-  void renumber(int *map);
-  nzSynapse *bias() const;
-  void resetFuncGrad();
-  bool getFuncGrad(zVec v) const;
-#endif /* __cplusplus */
-};
-
-#define nzGanglionType(g)       (g)->type
-#define nzGanglionZ(g)          (g)->z
-#define nzGanglionY(g)          (g)->y
-#define nzGanglionX(g)          (g)->x
-#define nzGanglionFunc(g)       ( &(g)->func )
-#define nzGanglionDyn(g)        ( &(g)->dyn )
-#define nzGanglionLoss(g)       ( &(g)->loss )
-#define nzGanglionTarget(g)     (g)->target
-#define nzGanglionLossWeight(g) (g)->loss_weight
-#define nzGanglionNeuronNum(g)  zTensorShape( (g)->z, 0 )
-#define nzGanglionNeuronCapacity(g) zTensorCapacity( (g)->z, 0 )
-#define nzGanglionCapacityLeft(g) zTensorCapacityLeft( (g)->z, 0 )
-#define nzGanglionRank(g)       zTensorRank( (g)->z )
-#define nzGanglionSpatialNum(g) (g)->_sp_num
-#define nzGanglionHasDyn(g)     ( !nzDynIsNone( &(g)->dyn ) )
-#define nzGanglionHasLoss(g)    ( !nzLossIsNone( &(g)->loss ) )
-#define nzGanglionDropout(g)    (g)->dropout
-#define nzGanglionDropoutUnit(g) (g)->dropout_unit
-#define nzGanglionIsSource(g)   ( (g)->type != NZ_GANGLION_NORMAL )
-
-/*! \brief access an element of the outputs or the targets of a ganglion of rank 1.
- *
- * nzGanglionYElem() and nzGanglionTargetElem() are the output and the target of the neuron at \a i of a
- * ganglion \a g, respectively. nzGanglionSetYElem() and nzGanglionSetTargetElem() set them for \a val.
- * They are only for a ganglion without spatial axes (e.g. not for an input of an image), where \a i is
- * the position of a neuron (not the ID). The targets exist only for a ganglion with a loss. The range of
- * \a i is not checked.
- */
-#define nzGanglionYElem(g,i)              zTensorElem1NC( (g)->y, i )
-#define nzGanglionSetYElem(g,i,val)       ( nzGanglionYElem(g,i) = (val) )
-#define nzGanglionTargetElem(g,i)         zTensorElem1NC( (g)->target, i )
-#define nzGanglionSetTargetElem(g,i,val)  ( nzGanglionTargetElem(g,i) = (val) )
-
-/*! \brief access an element of the outputs or the targets of a ganglion with channels.
- *
- * nzGanglionChannelElem1D() and nzGanglionTargetChannelElem1D() are the output and the target at a
- * spatial position \a i of the channel (neuron) at \a c of a ganglion \a g with one spatial axis (e.g. a
- * signal), respectively. nzGanglionSetChannelElem1D() and nzGanglionSetTargetChannelElem1D() set them
- * for \a val.
- * nzGanglionChannelElem2D(), nzGanglionTargetChannelElem2D(), nzGanglionSetChannelElem2D() and
- * nzGanglionSetTargetChannelElem2D() are those at a spatial position (\a i, \a j) of \a g with two
- * spatial axes (e.g. an image), where \a i and \a j are along the first and the second spatial axes.
- * \a c is the position of a neuron (not the ID). The targets exist only for a ganglion with a loss.
- * The ranges of the indices are not checked.
- */
-#define nzGanglionChannelElem1D(g,c,i)              zTensorElem2NC( (g)->y, c, i )
-#define nzGanglionSetChannelElem1D(g,c,i,val)       ( nzGanglionChannelElem1D(g,c,i) = (val) )
-#define nzGanglionTargetChannelElem1D(g,c,i)        zTensorElem2NC( (g)->target, c, i )
-#define nzGanglionSetTargetChannelElem1D(g,c,i,val) ( nzGanglionTargetChannelElem1D(g,c,i) = (val) )
-#define nzGanglionChannelElem2D(g,c,i,j)              zTensorElem3NC( (g)->y, c, i, j )
-#define nzGanglionSetChannelElem2D(g,c,i,j,val)       ( nzGanglionChannelElem2D(g,c,i,j) = (val) )
-#define nzGanglionTargetChannelElem2D(g,c,i,j)        zTensorElem3NC( (g)->target, c, i, j )
-#define nzGanglionSetTargetChannelElem2D(g,c,i,j,val) ( nzGanglionTargetChannelElem2D(g,c,i,j) = (val) )
-
-/*! \brief ID of a neuron at a position, and position of a neuron of an ID.
- *
- * nzGanglionNeuronID() returns the ID of the neuron at \a pos of a ganglion \a g.
- * nzGanglionNeuronPos() returns the position of the neuron of ID \a id in \a g, or -1 if not found.
- */
-#define nzGanglionNeuronID(g,pos) zIndexElemNC( (g)->id, pos )
-__NEUZ_EXPORT int nzGanglionNeuronPos(const nzGanglion *g, int id);
-
-/*! \brief set and get the outputs or the targets of a ganglion of rank 1 by a vector.
- *
- * nzGanglionSetY() copies a vector \a v to the outputs of a ganglion \a g (e.g. an input ganglion).
- * nzGanglionGetY() copies the outputs of \a g to \a v.
- * nzGanglionSetTarget() copies \a v to the targets of \a g.
- * nzGanglionInitState() sets the internal states of \a g for the initial values of its dynamics.
- * The size of \a v has to be the same with the number of elements of \a g.
- * \return
- * They return the true value if they succeed, or the false value if the sizes are different.
- */
-__NEUZ_EXPORT bool nzGanglionSetY(nzGanglion *g, const zVec v);
-__NEUZ_EXPORT bool nzGanglionGetY(const nzGanglion *g, zVec v);
-__NEUZ_EXPORT void nzGanglionInitState(nzGanglion *g);
-__NEUZ_EXPORT bool nzGanglionSetTarget(nzGanglion *g, const zVec v);
-
-/*! \brief the gradient of the loss with respect to the outputs of a ganglion.
- *
- * nzGanglionGradY() returns the gradient of the loss with respect to the outputs of a ganglion \a g at
- * the latest time computed by nzNetAccumGrad() or nzNetTrain(), as a view \a view with the arrays
- * \a shape and \a stride prepared by the user (of the rank of \a g).
- * For an input ganglion, it is the vector-Jacobian product of the network, which can be given to
- * another network as the error signal of a linear loss.
- */
-__NEUZ_EXPORT zTensor nzGanglionGradY(const nzGanglion *g, zTensor view, int shape[], int stride[]);
-
-/*! \brief disable and enable neurons.
- *
- * nzGanglionDisableNeuron() fixes the output of the neuron of ID \a id of a ganglion \a g at zero and
- * excludes it from learning, and nzGanglionEnableNeuron() undoes it.
- * nzGanglionNeuronIsDisabled() checks if the neuron at \a pos of \a g is disabled.
- * \return
- * nzGanglionDisableNeuron() and nzGanglionEnableNeuron() return the true value if they succeed, or the
- * false value if \a id is not found.
- */
-__NEUZ_EXPORT bool nzGanglionDisableNeuron(nzGanglion *g, int id);
-__NEUZ_EXPORT bool nzGanglionEnableNeuron(nzGanglion *g, int id);
-#define nzGanglionNeuronIsDisabled(g,pos) ( zIndexElemNC( (g)->disabled, pos ) != 0 )
-
-/*! \brief renumber neurons.
- *
- * nzGanglionRenumber() renumbers the IDs of the neurons of a ganglion \a g to 0, 1, ..., n-1 in order.
- * If \a map is not the null pointer, it has to be an array of (the ID to be issued next before
- * renumbering) integers, and the new ID of the neuron of an old ID i is stored to map[i] (-1 for a
- * deleted ID).
- */
-__NEUZ_EXPORT void nzGanglionRenumber(nzGanglion *g, int *map);
-
-/*! \brief the synapse of the bias of a ganglion.
- *
- * nzGanglionBias() returns the synapse of the bias of a ganglion \a g (see nzNetSetBias()), through
- * which its value and the rate scale are accessed, or the null pointer if \a g has no bias.
- */
-__NEUZ_EXPORT nzSynapse *nzGanglionBias(const nzGanglion *g);
-
-#ifdef __cplusplus
-inline int nzGanglion::neuronNum() const { return nzGanglionNeuronNum( this ); }
-inline int nzGanglion::neuronCapacity() const { return nzGanglionNeuronCapacity( this ); }
-inline int nzGanglion::capacityLeft() const { return nzGanglionCapacityLeft( this ); }
-inline int nzGanglion::rank() const { return nzGanglionRank( this ); }
-inline int nzGanglion::spatialNum() const { return nzGanglionSpatialNum( this ); }
-inline bool nzGanglion::hasDyn() const { return nzGanglionHasDyn( this ); }
-inline bool nzGanglion::hasLoss() const { return nzGanglionHasLoss( this ); }
-inline bool nzGanglion::isSource() const { return nzGanglionIsSource( this ); }
-inline int nzGanglion::neuronID(int pos) const { return nzGanglionNeuronID( this, pos ); }
-inline int nzGanglion::neuronPos(int id) const { return nzGanglionNeuronPos( this, id ); }
-inline bool nzGanglion::neuronIsDisabled(int pos) const { return nzGanglionNeuronIsDisabled( this, pos ); }
-inline bool nzGanglion::setY(const zVec v){ return nzGanglionSetY( this, v ); }
-inline bool nzGanglion::getY(zVec v) const { return nzGanglionGetY( this, v ); }
-inline bool nzGanglion::setTarget(const zVec v){ return nzGanglionSetTarget( this, v ); }
-inline double nzGanglion::yElem(int i) const { return nzGanglionYElem( this, i ); }
-inline void nzGanglion::setYElem(int i, double val){ nzGanglionSetYElem( this, i, val ); }
-inline double nzGanglion::targetElem(int i) const { return nzGanglionTargetElem( this, i ); }
-inline void nzGanglion::setTargetElem(int i, double val){ nzGanglionSetTargetElem( this, i, val ); }
-inline double nzGanglion::channelElem1D(int c, int i) const { return nzGanglionChannelElem1D( this, c, i ); }
-inline void nzGanglion::setChannelElem1D(int c, int i, double val){ nzGanglionSetChannelElem1D( this, c, i, val ); }
-inline double nzGanglion::targetChannelElem1D(int c, int i) const { return nzGanglionTargetChannelElem1D( this, c, i ); }
-inline void nzGanglion::setTargetChannelElem1D(int c, int i, double val){ nzGanglionSetTargetChannelElem1D( this, c, i, val ); }
-inline double nzGanglion::channelElem2D(int c, int i, int j) const { return nzGanglionChannelElem2D( this, c, i, j ); }
-inline void nzGanglion::setChannelElem2D(int c, int i, int j, double val){ nzGanglionSetChannelElem2D( this, c, i, j, val ); }
-inline double nzGanglion::targetChannelElem2D(int c, int i, int j) const { return nzGanglionTargetChannelElem2D( this, c, i, j ); }
-inline void nzGanglion::setTargetChannelElem2D(int c, int i, int j, double val){ nzGanglionSetTargetChannelElem2D( this, c, i, j, val ); }
-inline void nzGanglion::initState(){ nzGanglionInitState( this ); }
-inline zTensor nzGanglion::gradY(zTensor view, int shape[], int stride[]) const { return nzGanglionGradY( this, view, shape, stride ); }
-inline bool nzGanglion::disableNeuron(int id){ return nzGanglionDisableNeuron( this, id ); }
-inline bool nzGanglion::enableNeuron(int id){ return nzGanglionEnableNeuron( this, id ); }
-inline void nzGanglion::renumber(int *map = NULL){ nzGanglionRenumber( this, map ); }
-inline nzSynapse *nzGanglion::bias() const { return nzGanglionBias( this ); }
-#endif /* __cplusplus */
-
-/* ********************************************************** */
-/* nerve
- * ********************************************************** */
-
-/*! \brief types of nerves. */
-enum{
-  NZ_NERVE_DENSE = 0, /*!< all-to-all connection between neurons */
-  NZ_NERVE_CONV,      /*!< convolution along spatial axes */
-};
-
-/*! \struct nzNerve
- * \brief nerve, namely, a connection from a ganglion to another through a synapse with a delay.
- *
- * A nerve adds W y_src(t - delay) to z_dst(t), where W is the weights of the synapse \a syn.
- * A dense nerve between ganglia of the same spatial shape applies W at each spatial position, where the
- * shape of W is (neurons of dst, neurons of src) (or the transpose if \a transpose is true). A dense
- * nerve from a ganglion with spatial axes to a ganglion without spatial axes connects all elements,
- * where the shape of W is (neurons of dst, neurons of src, spatial axes of src...).
- * A convolution nerve applies W of the shape (neurons of dst, neurons of src, kernel sizes...) with
- * strides \a stride and zero paddings \a pad along spatial axes.
- */
-ZDEF_DECLED_STRUCT( __NEUZ_CLASS_EXPORT, nzNerve ){
-  Z_NAMED_CLASS;
-  int type;
-  nzGanglion *src, *dst;
-  int delay;
-  nzSynapse *syn;
-  bool transpose;
-  int *ksize, *stride, *pad; /* for convolution */
-  int *_wsp_off;     /* offsets of spatial positions of weights for a dense nerve from a spatial ganglion */
-};
-
-/* ********************************************************** */
-/* recursive least squares
- * ********************************************************** */
-
-/*! \struct nzRLS
- * \brief recursive least squares learner of a ganglion.
- *
- * RLS updates the weights of all trainable dense nerves entering a ganglion so as to minimize the
- * exponentially-forgotten sum of squared errors, sharing one inverse correlation matrix P among them.
- * It is used, for example, to train the readout of a reservoir (FORCE learning).
- *  D. Sussillo and L. F. Abbott, Generating coherent patterns of activity from chaotic neural networks,
- *  Neuron, 63(4), pp. 544--557, 2009.
- * \a lambda is the forgetting factor, and P is initialized as I / \a delta.
- */
-ZDEF_DECLED_STRUCT( __NEUZ_CLASS_EXPORT, nzRLS ){
-  double lambda, delta;
-  zTensor P;
-  zTensor _phi, _pphi; /* workspace */
-};
 
 /* ********************************************************** */
 /* network
@@ -434,6 +77,7 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   nzGanglion *addInput(const char *name, int n, int spatial_num, const int spatial[]);
   bool setFunc(nzGanglion *g, const char *name, const double *prm);
   bool setDyn(nzGanglion *g, const char *name, const double *prm);
+  bool setCombine(nzGanglion *g, const char *name);
   bool setLoss(nzGanglion *g, const char *name, const double *prm);
   bool setLossWeight(nzGanglion *g);
   bool setRLS(nzGanglion *g, double lambda, double delta);
@@ -446,6 +90,7 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   void disableDropout();
   nzNerve *connectGanglia(nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
   nzNerve *connectGangliaConv(nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
+  nzNerve *connectGangliaElem(nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, const char *name, const char *synname);
   bool deleteNerve(nzNerve *nerve);
   bool deleteGanglion(nzGanglion *g);
   bool setDT(double dt);
@@ -553,13 +198,17 @@ __NEUZ_EXPORT nzGanglion *nzNetAddInput(nzNet *net, const char *name, int n, int
  * nzNetSetDyn() sets dynamics named \a name with parameters \a prm (the default values if the null
  * pointer is given) to \a g. If \a name is the null pointer, \a g becomes a ganglion without dynamics.
  * The output function is not changed.
+ * nzNetSetCombine() sets the combination named \a name of the contributions of the nerves entering \a g
+ * (see nzCombineCom). \a g is created with the sum. If a combination other than the sum is set to \a g
+ * with the sum, the bias of \a g is removed, which can be given again by nzNetSetBias() and is added
+ * after the combination. \a g with a combination other than the sum cannot have an RLS learner.
  * nzNetSetLoss() attaches a loss function named \a name with parameters \a prm (the default values if
  * the null pointer is given) to \a g, and allocates the targets. If \a name is the null pointer, the
  * loss is detached.
  * nzNetSetLossWeight() allocates the weights of elements of the loss of \a g, all of which are 1.
  * nzNetSetRLS() attaches an RLS learner with a forgetting factor \a lambda and the initial inverse
  * correlation matrix I / \a delta to \a g. \a g has to have the identity output function, no dynamics,
- * no spatial axes and the squared or the linear loss, and all nerves entering \a g with non-frozen
+ * no spatial axes, the sum as the combination and the squared or the linear loss, and all nerves entering \a g with non-frozen
  * synapses have to be dense nerves from ganglia without spatial axes. nzNetUnsetRLS() detaches it.
  * They allocate memory, and fail while the capacity of \a net is locked (except nzNetSetFunc()).
  * \return
@@ -567,6 +216,7 @@ __NEUZ_EXPORT nzGanglion *nzNetAddInput(nzNet *net, const char *name, int n, int
  */
 __NEUZ_EXPORT bool nzNetSetFunc(nzNet *net, nzGanglion *g, const char *name, const double *prm);
 __NEUZ_EXPORT bool nzNetSetDyn(nzNet *net, nzGanglion *g, const char *name, const double *prm);
+__NEUZ_EXPORT bool nzNetSetCombine(nzNet *net, nzGanglion *g, const char *name);
 __NEUZ_EXPORT bool nzNetSetLoss(nzNet *net, nzGanglion *g, const char *name, const double *prm);
 __NEUZ_EXPORT bool nzNetSetLossWeight(nzNet *net, nzGanglion *g);
 __NEUZ_EXPORT bool nzNetSetRLS(nzNet *net, nzGanglion *g, double lambda, double delta);
@@ -650,34 +300,29 @@ __NEUZ_EXPORT bool nzNetSetBias(nzNet *net, nzGanglion *g, bool bias);
  * nzNetConnectGangliaConv() adds a convolution nerve with kernel sizes \a ksize, strides \a stride and
  * zero paddings \a pad (all are arrays of the number of spatial axes; the null pointers for 1 and 0).
  * The spatial shape of \a dst has to be that of the result of the convolution.
+ * nzNetConnectGangliaElem() adds a one-to-one nerve between ganglia of the same shape, the weights of a
+ * new synapse of which are initialized to one (see nz_nerve_elem).
  * \a name is the name of the nerve (the null pointer for no name).
  * They allocate memory, and fail if the nerve makes an algebraic loop or while the capacity of \a net is
  * locked.
  * \return
- * nzNetConnectGanglia() and nzNetConnectGangliaConv() return a pointer to the new nerve, or the null pointer if
- * they fail.
+ * nzNetConnectGanglia(), nzNetConnectGangliaConv() and nzNetConnectGangliaElem() return a pointer to the
+ * new nerve, or the null pointer if they fail.
  */
 __NEUZ_EXPORT nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
 __NEUZ_EXPORT nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
+__NEUZ_EXPORT nzNerve *nzNetConnectGangliaElem(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, const char *name, const char *synname);
 
-/*! \brief spatial shape of the result of a convolution, and a ganglion that receives a convolution.
+/*! \brief add a ganglion that receives a convolution.
  *
- * nzGanglionConvSpatialSize() computes the spatial shape of the result of the convolution of a ganglion
- * \a src with kernel sizes \a ksize, strides \a stride and zero paddings \a pad (the same as those of
- * nzNetConnectGangliaConv()), and stores it to \a spatial, which has to have the size of the number of
- * spatial axes of \a src. The size of each axis is ( l + 2 p - k ) / s + 1 rounded down, where l is the
- * size of the axis of \a src, and k, s and p are the kernel size, the stride and the padding.
  * nzNetAddGanglionConv() adds a ganglion named \a name of \a n channels (neurons) with an output function
  * named \a func to a network \a net, the spatial shape of which is computed by
  * nzGanglionConvSpatialSize(), and connects \a src to it by a convolution nerve without delay by
  * nzNetConnectGangliaConv(). The nerve and its synapse have no names.
  * \return
- * nzGanglionConvSpatialSize() returns the false value if \a src has no spatial axes or a kernel is
- * larger than the padded axis. Otherwise, the true value is returned.
  * nzNetAddGanglionConv() returns a pointer to the new ganglion, or the null pointer if it fails, when
  * nothing is added to \a net.
  */
-__NEUZ_EXPORT bool nzGanglionConvSpatialSize(const nzGanglion *src, const int ksize[], const int stride[], const int pad[], int spatial[]);
 __NEUZ_EXPORT nzGanglion *nzNetAddGanglionConv(nzNet *net, const char *name, int n, nzGanglion *src, const int ksize[], const int stride[], const int pad[], const char *func);
 
 /*! \brief delete a nerve and a ganglion from a network.
@@ -832,25 +477,20 @@ __NEUZ_EXPORT int nzNetGanglionDivideNeuron(nzNet *net, nzGanglion *g, int id);
  * slowly. If the statistics have been already enabled, they are reset. nzNetGanglionEnableFuncGrad()
  * allocates memory, and fails while the capacity of \a net is locked, for an input ganglion and for an
  * output function that is not elementwise (softmax). nzNetGanglionDisableFuncGrad() disables it.
- * nzGanglionResetFuncGrad() resets the statistics of \a g.
- * nzGanglionGetFuncGrad() puts the mean of the derivatives of the neurons of \a g into a vector \a v,
- * whose size has to be the number of neurons. \a v is zero if no derivative has been accumulated.
- * The statistics follow insertion, deletion and division of neurons; a new neuron inserted has no
+ * The statistics are reset and read by nzGanglionResetFuncGrad() and nzGanglionGetFuncGrad(). The
+ * statistics follow insertion, deletion and division of neurons; a new neuron inserted has no
  * accumulated derivative, and a new neuron divided has the same with the original one. They are neither
  * saved in files nor copied by nzNetClone().
  * nzNetGanglionChooseMother() chooses a neuron of \a g to be divided by nzNetGanglionDivideNeuron(),
  * which maximizes the product of the L2 norm of the outgoing weights and the mean derivative, namely, a
  * neuron that contributes much to the outputs and is not saturated. Disabled neurons are not chosen.
  * \return
- * nzNetGanglionEnableFuncGrad() and nzGanglionGetFuncGrad() return the true value if they succeed, or
- * the false value otherwise.
+ * nzNetGanglionEnableFuncGrad() returns the true value if it succeeds, or the false value otherwise.
  * nzNetGanglionChooseMother() returns the ID of the chosen neuron, or -1 if the statistics are not
  * enabled, no derivative has been accumulated, or all neurons are disabled.
  */
 __NEUZ_EXPORT bool nzNetGanglionEnableFuncGrad(nzNet *net, nzGanglion *g);
 __NEUZ_EXPORT void nzNetGanglionDisableFuncGrad(nzNet *net, nzGanglion *g);
-__NEUZ_EXPORT void nzGanglionResetFuncGrad(nzGanglion *g);
-__NEUZ_EXPORT bool nzGanglionGetFuncGrad(const nzGanglion *g, zVec v);
 __NEUZ_EXPORT int nzNetGanglionChooseMother(const nzNet *net, const nzGanglion *g);
 
 /*! \brief reserve and shrink the capacity of a ganglion.
@@ -925,6 +565,7 @@ __NEUZ_EXPORT bool nzNetGradCheck(nzNet *net, int step, void (* set)(nzNet*, int
 #define ZTK_KEY_NEUZ_GANGLION_TYPE       "type"
 #define ZTK_KEY_NEUZ_GANGLION_SIZE       "size"
 #define ZTK_KEY_NEUZ_GANGLION_FUNC       "func"
+#define ZTK_KEY_NEUZ_GANGLION_COMBINE    "combine"
 #define ZTK_KEY_NEUZ_GANGLION_DYN        "dyn"
 #define ZTK_KEY_NEUZ_GANGLION_LOSS       "loss"
 #define ZTK_KEY_NEUZ_GANGLION_BIAS       "bias"
@@ -947,6 +588,7 @@ __NEUZ_EXPORT bool nzNetGradCheck(nzNet *net, int step, void (* set)(nzNet*, int
 #define ZTK_KEY_NEUZ_NERVE_NAME          "name"
 #define ZTK_KEY_NEUZ_NERVE_FROM          "from"
 #define ZTK_KEY_NEUZ_NERVE_TO            "to"
+#define ZTK_KEY_NEUZ_NERVE_TYPE          "type"
 #define ZTK_KEY_NEUZ_NERVE_DELAY         "delay"
 #define ZTK_KEY_NEUZ_NERVE_SYNAPSE       "synapse"
 #define ZTK_KEY_NEUZ_NERVE_TRANSPOSE     "transpose"
@@ -1035,6 +677,7 @@ inline nzGanglion *nzNet::addInput(const char *name, int n){ return nzNetAddInpu
 inline nzGanglion *nzNet::addInput(const char *name, int n, int spatial_num, const int spatial[]){ return nzNetAddInput( this, name, n, spatial_num, spatial ); }
 inline bool nzNet::setFunc(nzGanglion *g, const char *name, const double *prm = NULL){ return nzNetSetFunc( this, g, name, prm ); }
 inline bool nzNet::setDyn(nzGanglion *g, const char *name, const double *prm = NULL){ return nzNetSetDyn( this, g, name, prm ); }
+inline bool nzNet::setCombine(nzGanglion *g, const char *name){ return nzNetSetCombine( this, g, name ); }
 inline bool nzNet::setLoss(nzGanglion *g, const char *name, const double *prm = NULL){ return nzNetSetLoss( this, g, name, prm ); }
 inline bool nzNet::setLossWeight(nzGanglion *g){ return nzNetSetLossWeight( this, g ); }
 inline bool nzNet::setRLS(nzGanglion *g, double lambda, double delta){ return nzNetSetRLS( this, g, lambda, delta ); }
@@ -1046,6 +689,7 @@ inline bool nzNet::setBias(nzGanglion *g, bool bias){ return nzNetSetBias( this,
 inline void nzNet::enableDropout(){ nzNetEnableDropout( this ); }
 inline void nzNet::disableDropout(){ nzNetDisableDropout( this ); }
 inline nzNerve *nzNet::connectGanglia(nzGanglion *src, nzGanglion *dst, int delay = 0, nzSynapse *syn = NULL, bool transpose = false, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGanglia( this, src, dst, delay, syn, transpose, name, synname ); }
+inline nzNerve *nzNet::connectGangliaElem(nzGanglion *src, nzGanglion *dst, int delay = 0, nzSynapse *syn = NULL, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaElem( this, src, dst, delay, syn, name, synname ); }
 inline nzNerve *nzNet::connectGangliaConv(nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[] = NULL, const int pad[] = NULL, nzSynapse *syn = NULL, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaConv( this, src, dst, delay, ksize, stride, pad, syn, name, synname ); }
 inline bool nzNet::deleteNerve(nzNerve *nerve){ return nzNetDeleteNerve( this, nerve ); }
 inline bool nzNet::deleteGanglion(nzGanglion *g){ return nzNetDeleteGanglion( this, g ); }
@@ -1071,9 +715,6 @@ inline int nzNet::divideNeuron(nzGanglion *g, int id){ return nzNetGanglionDivid
 inline bool nzNet::enableFuncGrad(nzGanglion *g){ return nzNetGanglionEnableFuncGrad( this, g ); }
 inline void nzNet::disableFuncGrad(nzGanglion *g){ nzNetGanglionDisableFuncGrad( this, g ); }
 inline int nzNet::chooseMother(const nzGanglion *g) const { return nzNetGanglionChooseMother( this, g ); }
-inline void nzGanglion::resetFuncGrad(){ nzGanglionResetFuncGrad( this ); }
-inline bool nzGanglion::getFuncGrad(zVec v) const { return nzGanglionGetFuncGrad( this, v ); }
-inline bool nzGanglion::convSpatialSize(const int ksize[], const int stride[], const int pad[], int spatial[]) const { return nzGanglionConvSpatialSize( this, ksize, stride, pad, spatial ); }
 inline bool nzNet::reserve(nzGanglion *g, int capacity){ return nzNetGanglionReserve( this, g, capacity ); }
 inline bool nzNet::shrink(nzGanglion *g){ return nzNetGanglionShrink( this, g ); }
 inline bool nzNet::check() const { return nzNetCheck( this ); }

@@ -2,7 +2,11 @@ OBJ=neuz_misc.o \
 	neuz_func.o \
 	neuz_dyn.o \
 	neuz_loss.o \
+	neuz_combine.o \
 	neuz_trainer.o \
+	neuz_synapse.o \
+	neuz_ganglion.o \
+	neuz_nerve.o \
 	neuz_net.o \
 	neuz_net_update.o \
 	neuz_net_train.o \

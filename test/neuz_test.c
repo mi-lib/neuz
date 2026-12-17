@@ -1388,7 +1388,7 @@ void assert_conv_size(void)
   nerve = io_find_nerve( net, "image", "c2" );
   result = g && nzGanglionNeuronNum(g) == 5 && nzGanglionRank(g) == 3 &&
     zTensorShape(nzGanglionY(g),1) == 12 && zTensorShape(nzGanglionY(g),2) == 20 && nzGanglionBias(g) &&
-    nerve && nerve->type == NZ_NERVE_CONV && nerve->delay == 0 && nerve->ksize[0] == 5 && nerve->ksize[1] == 3 &&
+    nerve && nerve->com == &nz_nerve_conv && nerve->delay == 0 && nerve->ksize[0] == 5 && nerve->ksize[1] == 3 &&
     nerve->stride[0] == 2 && nerve->pad[1] == 1 && !zNamePtr(nerve) && !zNamePtr(nerve->syn) && nzNetCheck( net );
   num = nzNetGanglionNum( net );
   eprintf( "(error messages are expected)\n" );
@@ -1948,6 +1948,255 @@ void assert_dropout_io(void)
   net_free( net );
 }
 
+/* combinations of contributions and one-to-one nerves (gates) */
+
+void assert_combine(void)
+{
+  zAssert( nzCombineDotTest (sum), nzCombineDotTest( &nz_combine_sum, 3, 5, TOL ) );
+  zAssert( nzCombineDotTest (prod), nzCombineDotTest( &nz_combine_prod, 3, 5, TOL ) &&
+    nzCombineDotTest( &nz_combine_prod, 1, 5, TOL ) );
+  eprintf( "(error messages are expected)\n" );
+  zAssert( nzCombineQuery, nzCombineQuery( "prod" ) == &nz_combine_prod && !nzCombineQuery( "max" ) );
+  zAssert( nzNerveQuery, nzNerveQuery( "elem" ) == &nz_nerve_elem && !nzNerveQuery( "full" ) );
+}
+
+/* a cell of long short-term memory built of product ganglia and one-to-one nerves:
+ * c = f * c(t-1) + i * g, h = o * tanh(c) */
+nzNet *gate_net(int nin, int nh, int nout, seq_t *seq)
+{
+  nzNet *net;
+  nzGanglion *in, *gi, *gf, *go, *gg, *ig, *fc, *c, *tc, *h, *out;
+
+  net = net_alloc( "lstm" );
+  in = nzNetAddInput( net, "in", nin, 0, NULL );
+  gi = nzNetAddGanglion( net, "i", nh, 0, NULL, "sigmoid" );
+  gf = nzNetAddGanglion( net, "f", nh, 0, NULL, "sigmoid" );
+  go = nzNetAddGanglion( net, "o", nh, 0, NULL, "sigmoid" );
+  gg = nzNetAddGanglion( net, "g", nh, 0, NULL, "tanh" );
+  ig = nzNetAddGanglion( net, "ig", nh, 0, NULL, "identity" );
+  fc = nzNetAddGanglion( net, "fc", nh, 0, NULL, "identity" );
+  c = nzNetAddGanglion( net, "c", nh, 0, NULL, "identity" );
+  tc = nzNetAddGanglion( net, "tc", nh, 0, NULL, "tanh" );
+  h = nzNetAddGanglion( net, "h", nh, 0, NULL, "identity" );
+  out = nzNetAddGanglion( net, "out", nout, 0, NULL, "identity" );
+  nzNetSetCombine( net, ig, "prod" );
+  nzNetSetCombine( net, fc, "prod" );
+  nzNetSetCombine( net, h, "prod" );
+  nzNetSetBias( net, c, false );
+  nzNetSetBias( net, tc, false );
+  nzNetConnectGanglia( net, in, gi, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, in, gf, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, in, go, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, in, gg, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, gi, 1, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, gf, 1, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, go, 1, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, h, gg, 1, NULL, false, NULL, NULL );
+  nzNetConnectGangliaElem( net, gi, ig, 0, NULL, NULL, NULL );
+  nzNetConnectGangliaElem( net, gg, ig, 0, NULL, NULL, NULL );
+  nzNetConnectGangliaElem( net, gf, fc, 0, NULL, NULL, NULL );
+  nzNetConnectGangliaElem( net, c, fc, 1, NULL, NULL, NULL );
+  nzNetConnectGangliaElem( net, ig, c, 0, NULL, NULL, NULL );
+  nzNetConnectGangliaElem( net, fc, c, 0, NULL, NULL, NULL );
+  nzNetConnectGangliaElem( net, c, tc, 0, NULL, NULL, NULL );
+  nzNetConnectGangliaElem( net, go, h, 0, NULL, NULL, NULL );
+  nzNetConnectGangliaElem( net, tc, h, 0, NULL, NULL, NULL );
+  nzNetConnectGanglia( net, h, out, 0, NULL, false, NULL, NULL );
+  nzNetSetLoss( net, out, "squared", NULL );
+  if( seq ){
+    seq->in = in;
+    seq->out = out;
+  }
+  return net;
+}
+
+/* run two networks with the same inputs and compare the outputs. */
+bool gate_run_cmp(nzNet *n1, nzNet *n2, int step, double tol)
+{
+  nzGanglion *in1, *in2, *out1, *out2;
+  int k;
+
+  in1 = nzNetFindGanglion( n1, "in" ); out1 = nzNetFindGanglion( n1, "out" );
+  in2 = nzNetFindGanglion( n2, "in" ); out2 = nzNetFindGanglion( n2, "out" );
+  nzNetRefresh( n1 );
+  nzNetRefresh( n2 );
+  for( k=0; k<step; k++ ){
+    zTensorRandUniform( nzGanglionY(in1), -1, 1 );
+    zTensorCopy( nzGanglionY(in1), nzGanglionY(in2) );
+    nzNetUpdate( n1 );
+    nzNetUpdate( n2 );
+    if( !zTensorEqual( nzGanglionY(out1), nzGanglionY(out2), tol ) ) return false;
+  }
+  return true;
+}
+
+void assert_gradcheck_gate(void)
+{
+  nzNet *net;
+  seq_t seq;
+  double err;
+  bool result;
+
+  seq_init( &seq );
+  net = gate_net( 3, 4, 2, &seq );
+  zAssert( nzNetConnectGangliaElem, nzNetCheck( net ) && nzNetNerveNum( net ) == 23 ); /* 5 biases */
+  result = nzNetGradCheck( net, 5, seq_set, &seq, TOL, &err );
+  if( !result ) eprintf( "  maxerr = %g\n", err );
+  zAssert( nzNetGradCheck (product ganglia and one-to-one nerves), result );
+  net_free( net );
+}
+
+void assert_combine_bias(void)
+{
+  nzNet *net;
+  nzGanglion *in, *a, *b, *p;
+  bool result = true;
+  double y;
+
+  net = net_alloc( "combine" );
+  in = nzNetAddInput( net, "in", 2, 0, NULL );
+  a = nzNetAddGanglion( net, "a", 2, 0, NULL, "identity" );
+  b = nzNetAddGanglion( net, "b", 2, 0, NULL, "identity" );
+  p = nzNetAddGanglion( net, "p", 2, 0, NULL, "identity" );
+  nzNetConnectGanglia( net, in, a, 0, NULL, false, NULL, NULL );
+  nzNetConnectGanglia( net, in, b, 0, NULL, false, NULL, NULL );
+  nzNetConnectGangliaElem( net, a, p, 0, NULL, NULL, NULL );
+  nzNetConnectGangliaElem( net, b, p, 0, NULL, NULL, NULL );
+  /* the bias is removed when a combination other than the sum is set */
+  if( !nzNetSetCombine( net, p, "prod" ) || nzGanglionBias( p ) || nzGanglionCombine( p ) != &nz_combine_prod ) result = false;
+  /* and is added after the combination */
+  if( !nzNetSetBias( net, p, true ) ) result = false;
+  zTensorSetAll( nzGanglionBias( p )->w, 0.5 );
+  zTensorElem1NC( nzGanglionY(in), 0 ) = 0.3;
+  zTensorElem1NC( nzGanglionY(in), 1 ) = -0.7;
+  nzNetUpdate( net );
+  y = zTensorElem1NC( nzGanglionY(a), 1 ) * zTensorElem1NC( nzGanglionY(b), 1 ) + 0.5;
+  if( !zIsTiny( zTensorElem1NC( nzGanglionY(p), 1 ) - y ) ) result = false;
+  zAssert( nzNetSetCombine, result && nzNetCheck( net ) );
+  /* invalid settings */
+  eprintf( "(error messages are expected)\n" );
+  result = !nzNetSetCombine( net, in, "prod" ) && !nzNetSetCombine( net, p, "max" ) &&
+    !nzNetSetRLS( net, p, 0.99, 0.01 ) &&
+    nzNetSetCombine( net, a, "sum" ) && nzNetSetLoss( net, a, "squared", NULL ) && nzNetSetRLS( net, a, 0.99, 0.01 ) && !nzNetSetCombine( net, a, "prod" ) &&
+    nzGanglionCombine( a ) == &nz_combine_sum &&
+    !nzNetConnectGangliaElem( net, in, nzNetAddGanglion( net, "x", 3, 0, NULL, "identity" ), 0, NULL, NULL, NULL );
+  zAssert( nzNetSetCombine + nzNetConnectGangliaElem (invalid), result && nzNetCheck( net ) );
+  net_free( net );
+}
+
+/* run a network for a fixed history and an input u at the last step. */
+void gate_jacobian_run(nzNet *net, double hist[][3], int nhist, const double u[])
+{
+  nzGanglion *in;
+  int k, j;
+
+  in = nzNetFindGanglion( net, "in" );
+  nzNetRefresh( net );
+  for( k=0; k<nhist; k++ ){
+    for( j=0; j<3; j++ ) zTensorElem1NC( nzGanglionY(in), j ) = hist[k][j];
+    nzNetUpdate( net );
+  }
+  for( j=0; j<3; j++ ) zTensorElem1NC( nzGanglionY(in), j ) = u[j];
+  nzNetUpdate( net );
+}
+
+void assert_jacobian_gate(void)
+{
+  nzNet *net;
+  nzGanglion *in, *out;
+  zMat jac;
+  double hist[3][3], u[3] = { 0.3, -0.2, 0.5 }, up[3], y0[2], d = 1.0e-6;
+  int i, j;
+  bool result = true;
+
+  net = gate_net( 3, 4, 2, NULL );
+  in = nzNetFindGanglion( net, "in" );
+  out = nzNetFindGanglion( net, "out" );
+  for( i=0; i<3; i++ )
+    for( j=0; j<3; j++ ) hist[i][j] = zRandF( -1, 1 );
+  jac = zMatAlloc( 2, 3 );
+  gate_jacobian_run( net, hist, 3, u );
+  for( j=0; j<2; j++ ) y0[j] = zTensorElem1NC( nzGanglionY(out), j );
+  nzNetJacobian( net, in, out, jac );
+  for( i=0; i<3; i++ ){
+    for( j=0; j<3; j++ ) up[j] = u[j] + ( i == j ? d : 0 );
+    gate_jacobian_run( net, hist, 3, up );
+    for( j=0; j<2; j++ )
+      if( fabs( ( zTensorElem1NC( nzGanglionY(out), j ) - y0[j] ) / d - zMatElemNC(jac,j,i) ) > 1.0e-5 ) result = false;
+  }
+  zAssert( nzNetJacobian (product ganglia and one-to-one nerves), result );
+  zMatFree( jac );
+  net_free( net );
+}
+
+#define GATE_ZTK1 "neuz_test_gate1.ztk"
+#define GATE_ZTK2 "neuz_test_gate2.ztk"
+#define GATE_ZBD  "neuz_test_gate.zbd"
+
+void assert_gate_io(void)
+{
+  nzNet *net, *n1, *n2;
+  bool result;
+
+  net = gate_net( 3, 4, 2, NULL );
+  nzNetSetBias( net, nzNetFindGanglion( net, "h" ), true ); /* a bias after the product */
+  nzNetWriteZTK( net, GATE_ZTK1, NZ_SAVE_LEARNING );
+  n1 = net_read_ztk( GATE_ZTK1 );
+  result = n1 && nzNetCheck( n1 ) &&
+    nzGanglionCombine( nzNetFindGanglion( n1, "ig" ) ) == &nz_combine_prod &&
+    nzGanglionCombine( nzNetFindGanglion( n1, "c" ) ) == &nz_combine_sum &&
+    nzGanglionBias( nzNetFindGanglion( n1, "h" ) ) && !nzGanglionBias( nzNetFindGanglion( n1, "ig" ) ) &&
+    !nzGanglionBias( nzNetFindGanglion( n1, "c" ) ) &&
+    nzNetNerveNum( n1 ) == nzNetNerveNum( net ) && gate_run_cmp( net, n1, 5, 0 );
+  zAssert( nzNetWriteZTK + nzNetReadZTK (product ganglia and one-to-one nerves), result );
+  result = nzNetWriteZBD( net, GATE_ZBD, NZ_SAVE_LEARNING ) && ( n2 = net_read_zbd( GATE_ZBD ) ) &&
+    nzNetWriteZTK( n2, GATE_ZTK2, NZ_SAVE_LEARNING ) && io_file_cmp( GATE_ZTK1, GATE_ZTK2 ) &&
+    gate_run_cmp( net, n2, 5, 0 );
+  zAssert( nzNetWriteZBD + nzNetReadZBD (product ganglia and one-to-one nerves), result );
+  net_free( n1 );
+  net_free( n2 );
+  net_free( net );
+  remove( GATE_ZTK1 );
+  remove( GATE_ZTK2 );
+  remove( GATE_ZBD );
+}
+
+void assert_gate_struct(void)
+{
+  nzNet *net, *n0;
+  nzGanglion *c;
+  seq_t seq;
+  double err;
+  bool result;
+  int id, i;
+  const char *coupled[] = { "i", "f", "o", "g", "ig", "fc", "c", "tc", "h", NULL };
+
+  seq_init( &seq );
+  net = gate_net( 3, 4, 2, &seq );
+  n0 = net_clone( net );
+  c = nzNetFindGanglion( net, "c" );
+  id = nzNetGanglionInsertNeuron( net, c, 2 );
+  result = id == 4 && nzNetCheck( net );
+  for( i=0; coupled[i]; i++ )
+    if( nzGanglionNeuronNum( nzNetFindGanglion( net, coupled[i] ) ) != 5 ) result = false;
+  zAssert( nzNetGanglionInsertNeuron (one-to-one coupling), result && gate_run_cmp( n0, net, 5, 0 ) );
+  result = nzNetGradCheck( net, 4, seq_set, &seq, TOL, &err );
+  zAssert( nzNetGradCheck (after insertion to coupled ganglia), result );
+  eprintf( "(an error message is expected)\n" );
+  result = nzNetGanglionDivideNeuron( net, c, 1 ) < 0 && nzNetCheck( net );
+  zAssert( nzNetGanglionDivideNeuron (one-to-one coupling is rejected), result );
+  result = nzNetGanglionDeleteNeuron( net, nzNetFindGanglion( net, "h" ), 4 ) && nzNetCheck( net );
+  for( i=0; coupled[i]; i++ )
+    if( nzGanglionNeuronNum( nzNetFindGanglion( net, coupled[i] ) ) != 4 ) result = false;
+  zAssert( nzNetGanglionDeleteNeuron (one-to-one coupling), result && gate_run_cmp( n0, net, 5, 0 ) );
+  nzNetGanglionReserve( net, c, 8 );
+  result = nzNetCheck( net ) && gate_run_cmp( n0, net, 5, 0 ) &&
+    nzNetGanglionShrink( net, c ) && nzNetCheck( net ) && gate_run_cmp( n0, net, 5, 0 );
+  zAssert( nzNetGanglionReserve + nzNetGanglionShrink (one-to-one coupling), result );
+  net_free( n0 );
+  net_free( net );
+}
+
 int main(int argc, char *argv[])
 {
   zRandInit();
@@ -1981,5 +2230,11 @@ int main(int argc, char *argv[])
   assert_dropout_grad();
   assert_dropout_jacobian();
   assert_dropout_io();
+  assert_combine();
+  assert_gradcheck_gate();
+  assert_combine_bias();
+  assert_jacobian_gate();
+  assert_gate_io();
+  assert_gate_struct();
   return EXIT_SUCCESS;
 }

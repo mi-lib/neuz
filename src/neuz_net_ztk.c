@@ -4,7 +4,7 @@
  * neuz_net_ztk - I/O of networks in ZTK format.
  */
 
-#include "neuz_internal.h"
+#include <neuz/neuz_net_internal.h>
 
 /* ********************************************************** */
 /* names of synapses in files
@@ -129,6 +129,7 @@ typedef struct{
   nzSynapse *syn;
   nzNerve *nerve;
   nzGanglion *src, *dst;
+  const nzNerveCom *ncom; /* the null pointer if unspecified */
   int delay;
   bool transpose;
   char synname[BUFSIZ];
@@ -169,6 +170,7 @@ static void _nzZTKDataReset(_nzZTKData *data)
   data->syn = NULL;
   data->nerve = NULL;
   data->src = data->dst = NULL;
+  data->ncom = NULL;
 }
 
 /* evaluate keys of the current tag; a tag without keys is accepted. */
@@ -464,6 +466,9 @@ static void *_nzGanglionFuncFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   _nzZTKDoubles( ztk, prm, com->prm_num );
   return _nzGanglionSetFunc( _nzZTKGanglion(obj), com->typestr, prm ) ? obj : NULL;
 }
+static void *_nzGanglionCombineFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return _nzGanglionSetCombine( _nzZTKGanglion(obj), ZTKVal(ztk) ) ? obj : NULL;
+}
 static void *_nzGanglionDynFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   const nzDynCom *com;
   double prm[NZ_DYN_PRM_MAX];
@@ -535,18 +540,30 @@ static bool _nzGanglionLossFPrintZTK(FILE *fp, int i, const void *obj){
   _nzZTKFPrintType( fp, nzLossTypeStr( loss ), loss->prm, nzLossPrmNum( loss ) );
   return true;
 }
+/* a ganglion with the sum has a bias by default, and that with another combination does not. */
 static bool _nzGanglionBiasFPrintZTK(FILE *fp, int i, const void *obj){
   const nzGanglion *g = _nzZTKGanglion(obj);
   const nzSynapse *syn;
 
   if( g->type != NZ_GANGLION_NORMAL ) return false;
-  if( !( syn = nzGanglionBias( g ) ) )
+  if( !( syn = nzGanglionBias( g ) ) ){
+    if( g->combine != &nz_combine_sum ) return false; /* default */
     fprintf( fp, "false\n" );
-  else
+  } else
   if( zNamePtr(syn) )
     fprintf( fp, "true %s\n", zNamePtr(syn) );
   else
+  if( g->combine != &nz_combine_sum )
+    fprintf( fp, "true\n" );
+  else
     return false; /* default */
+  return true;
+}
+static bool _nzGanglionCombineFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzGanglion *g = _nzZTKGanglion(obj);
+
+  if( g->combine == &nz_combine_sum ) return false;
+  fprintf( fp, "%s\n", nzCombineTypeStr( g->combine ) );
   return true;
 }
 static bool _nzGanglionDropoutFPrintZTK(FILE *fp, int i, const void *obj){
@@ -559,6 +576,7 @@ static bool _nzGanglionDropoutFPrintZTK(FILE *fp, int i, const void *obj){
 
 static const ZTKPrp __ztk_prp_neuz_ganglion_func[] = {
   { ZTK_KEY_NEUZ_GANGLION_FUNC,    1, _nzGanglionFuncFromZTK,    _nzGanglionFuncFPrintZTK },
+  { ZTK_KEY_NEUZ_GANGLION_COMBINE, 1, _nzGanglionCombineFromZTK, _nzGanglionCombineFPrintZTK },
   { ZTK_KEY_NEUZ_GANGLION_DYN,     1, _nzGanglionDynFromZTK,     _nzGanglionDynFPrintZTK },
   { ZTK_KEY_NEUZ_GANGLION_LOSS,    1, _nzGanglionLossFromZTK,    _nzGanglionLossFPrintZTK },
   { ZTK_KEY_NEUZ_GANGLION_BIAS,    1, _nzGanglionBiasFromZTK,    _nzGanglionBiasFPrintZTK },
@@ -769,8 +787,8 @@ static void *_nzGanglionTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   }
   data->g = g;
   if( !__nzZTKEvalKey( data, ztk, __ztk_prp_neuz_ganglion_func ) ) return NULL;
-  /* a new normal ganglion has a bias by default, and an existing one is unchanged */
-  if( data->bias < 0 ? data->created && g->type == NZ_GANGLION_NORMAL : data->bias == 1 )
+  /* a new normal ganglion with the sum has a bias by default, and an existing one is unchanged */
+  if( data->bias < 0 ? data->created && g->type == NZ_GANGLION_NORMAL && g->combine == &nz_combine_sum : data->bias == 1 )
     return _nzNetAddBias( data->net, g, data->synname[0] ? data->synname : NULL ) ? obj : NULL;
   if( data->bias == 0 && _nzGanglionBiasNerve( g ) ) goto INCONSISTENT; /* nothing is deleted */
   return obj;
@@ -955,6 +973,9 @@ static void *_nzNerveToFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   }
   return obj;
 }
+static void *_nzNerveTypeFromZTK(void *obj, int i, void *arg, ZTK *ztk){
+  return ( _nzZTKDataPtr(obj)->ncom = nzNerveQuery( ZTKVal(ztk) ) ) ? obj : NULL;
+}
 static void *_nzNerveDelayFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   _nzZTKDataPtr(obj)->delay = ZTKInt( ztk );
   return obj;
@@ -990,6 +1011,14 @@ static bool _nzNerveToFPrintZTK(FILE *fp, int i, const void *obj){
   fprintf( fp, "%s\n", zName(_nzZTKNerve(obj)->dst) );
   return true;
 }
+/* the type is printed except for a dense or a convolution nerve, which is told by the kernel sizes. */
+static bool _nzNerveTypeFPrintZTK(FILE *fp, int i, const void *obj){
+  const nzNerve *nerve = _nzZTKNerve(obj);
+
+  if( nerve->com == &nz_nerve_dense || nerve->com == &nz_nerve_conv ) return false;
+  fprintf( fp, "%s\n", nzNerveTypeStr( nerve ) );
+  return true;
+}
 static bool _nzNerveDelayFPrintZTK(FILE *fp, int i, const void *obj){
   fprintf( fp, "%d\n", _nzZTKNerve(obj)->delay );
   return true;
@@ -1009,7 +1038,7 @@ static bool _nzNerveTransposeFPrintZTK(FILE *fp, int i, const void *obj){
 #define _NZ_ZTK_NERVE_CONV(Name,member) \
 static bool _nzNerve##Name##FPrintZTK(FILE *fp, int i, const void *obj){ \
   const nzNerve *nerve = _nzZTKNerve(obj); \
-  if( nerve->type != NZ_NERVE_CONV ) return false; \
+  if( nerve->com != &nz_nerve_conv ) return false; \
   _nzZTKFPrintInts( fp, nerve->member, nerve->src->z->rank - 1 ); \
   return true; \
 }
@@ -1021,6 +1050,7 @@ static const ZTKPrp __ztk_prp_neuz_nerve[] = {
   { ZTK_KEY_NEUZ_NERVE_NAME,      1, _nzZTKNameFromZTK,        _nzNerveNameFPrintZTK },
   { ZTK_KEY_NEUZ_NERVE_FROM,      1, _nzNerveFromFromZTK,      _nzNerveFromFPrintZTK },
   { ZTK_KEY_NEUZ_NERVE_TO,        1, _nzNerveToFromZTK,        _nzNerveToFPrintZTK },
+  { ZTK_KEY_NEUZ_NERVE_TYPE,      1, _nzNerveTypeFromZTK,      _nzNerveTypeFPrintZTK },
   { ZTK_KEY_NEUZ_NERVE_DELAY,     1, _nzNerveDelayFromZTK,     _nzNerveDelayFPrintZTK },
   { ZTK_KEY_NEUZ_NERVE_SYNAPSE,   1, _nzNerveSynapseFromZTK,   _nzNerveSynapseFPrintZTK },
   { ZTK_KEY_NEUZ_NERVE_TRANSPOSE, 1, _nzNerveTransposeFromZTK, _nzNerveTransposeFPrintZTK },
@@ -1087,17 +1117,23 @@ static void *_nzNerveTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
     ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(data->dst) );
     return NULL;
   }
+  /* the type is a convolution if the kernel sizes are given, or dense otherwise, by default */
+  if( !data->ncom ) data->ncom = data->ksize ? &nz_nerve_conv : &nz_nerve_dense;
+  if( ( data->ncom == &nz_nerve_conv ) != ( data->ksize != NULL ) ){
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_NERVE_KERNEL, zName(data->dst) );
+    return NULL;
+  }
   if( data->synname[0] ) syn = _nzNetFindSynapseFile( data->net, data->synname );
   if( ( nerve = _nzNetFindNerveZTK( data->net, name, data->src, data->dst, data->delay ) ) ){ /* override */
     if( nerve->src != data->src || nerve->dst != data->dst || nerve->delay != data->delay ||
-        ( data->synname[0] && nerve->syn != syn ) ){
+        nerve->com != data->ncom || ( data->synname[0] && nerve->syn != syn ) ){
       ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, name ? name : zName(data->dst) );
       return NULL;
     }
     return obj;
   }
   if( data->ksize && !_nzNerveConvPrmZTK( data, data->src->z->rank - 1 ) ) return NULL;
-  return _nzNetConnectGanglia( data->net, data->ksize ? NZ_NERVE_CONV : NZ_NERVE_DENSE,
+  return _nzNetConnectGanglia( data->net, data->ncom,
     data->src, data->dst, data->delay, data->ksize, data->stride, data->pad,
     syn, data->transpose, name, !syn && data->synname[0] ? data->synname : NULL ) ? obj : NULL;
 }
@@ -1167,8 +1203,8 @@ static bool _nzNetFitSynapseCapacity(nzNet *net)
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
     t[0] = nerve->syn->w; t[1] = nerve->syn->g; t[2] = nerve->syn->m; t[3] = nerve->syn->v;
-    ad = nerve->transpose ? 1 : 0;
-    as = 1 - ad;
+    ad = _nzNerveAxis( nerve, true );
+    as = _nzNerveAxis( nerve, false );
     for( j=0; j<4; j++ )
       if( t[j] && ( !zTensorReserve( t[j], ad, nzGanglionNeuronCapacity(nerve->dst) ) ||
                     !zTensorReserve( t[j], as, nzGanglionNeuronCapacity(nerve->src) ) ) ) return false;

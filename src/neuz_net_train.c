@@ -4,32 +4,11 @@
  * neuz_net_train - learning of networks.
  */
 
-#include "neuz_internal.h"
+#include <neuz/neuz_net_internal.h>
 
 /* ********************************************************** */
 /* loss
  * ********************************************************** */
-
-/* loss of a ganglion at the current time; the gradient is added to gy if it is not the null pointer. */
-static double _nzGanglionLoss(const nzGanglion *g, double *gy)
-{
-  int i, p, ns, off;
-  double l = 0, w = 1, y, t;
-
-  ns = _nzGanglionNS( g );
-  for( i=0; i<nzGanglionNeuronNum(g); i++ ){
-    if( nzGanglionNeuronIsDisabled( g, i ) ) continue;
-    for( p=0; p<g->_sp_num; p++ ){
-      off = i*ns + g->_sp_off[p];
-      y = g->y->buf[off];
-      t = g->target->buf[off];
-      if( g->loss_weight ) w = g->loss_weight->buf[off];
-      l += nzLossF( &g->loss, y, t, w );
-      if( gy ) gy[off] += nzLossGrad( &g->loss, y, t, w );
-    }
-  }
-  return l;
-}
 
 /* sum of losses at the current time. */
 double nzNetLoss(const nzNet *net)
@@ -46,87 +25,59 @@ double nzNetLoss(const nzNet *net)
 /* truncated backpropagation through time
  * ********************************************************** */
 
-/* propagate the adjoint of the inputs of a ganglion at k steps before through its incoming nerves. */
-static void _nzGanglionBackwardNerves(nzGanglion *g, int k, int kmax, bool accumulate)
+/* propagate an adjoint gz of the contribution of a nerve at k steps before to the gradient of the
+ * weights and the adjoint of the outputs of the source; returns false if nothing is propagated. */
+static bool _nzNerveBackwardAt(nzNerve *nerve, const double *gz, int k, int kmax, bool accumulate)
+{
+  double *gw, *gys;
+  int d;
+
+  d = nerve->delay;
+  if( k + d >= zTensorRingLen( &nerve->src->_yh ) ) return false;
+  gw = accumulate && _nzSynapseIsTrainable( nerve->syn ) && !nerve->syn->_rls ? nerve->syn->g->buf : NULL;
+  gys = k + d < kmax && nerve->src->type != NZ_GANGLION_CONST ? _nzRingSlot( &nerve->src->_gyh, k+d ) : NULL;
+  if( !gw && !gys ) return false;
+  _nzNerveBackward( nerve, gz, _nzRingSlot( &nerve->src->_yh, k+d ), gw, gys );
+  return true;
+}
+
+/* propagate the adjoint of the inputs of a ganglion at k steps before through its incoming nerves, the
+ * contributions of which are summed. */
+void _nzGanglionBackwardInSum(nzGanglion *g, int k, int kmax, bool accumulate)
+{
+  int i;
+
+  for( i=0; i<g->_in_num; i++ )
+    _nzNerveBackwardAt( g->_in[i], g->_gz->buf, k, kmax, accumulate );
+}
+
+/* propagate the adjoint of the inputs of a ganglion at k steps before through its incoming nerves, the
+ * contributions of which are combined; the contributions are recomputed from the history of the sources,
+ * and the adjoint of the j-th contribution is computed in the workspace. */
+void _nzGanglionBackwardInCombine(nzGanglion *g, int k, int kmax, bool accumulate)
 {
   nzNerve *nerve;
-  nzSynapse *syn;
-  double *gw, *gys;
-  int i, d;
+  double *gc;
+  int i, j, l, r, off, len;
 
-  for( i=0; i<g->_in_num; i++ ){
+  _nzGanglionComputeContrib( g, k+1 );
+  gc = _nzGanglionContrib( g, g->_c_num );
+  len = zTensorRowLen( g->z );
+  for( j=0, i=0; i<g->_in_num; i++ ){
     nerve = g->_in[i];
-    syn = nerve->syn;
-    d = nerve->delay;
-    if( k + d >= zTensorRingLen( &nerve->src->_yh ) ) continue;
-    gw = accumulate && _nzSynapseIsTrainable( syn ) && !syn->_rls ? syn->g->buf : NULL;
-    gys = k + d < kmax && nerve->src->type != NZ_GANGLION_CONST ? _nzRingSlot( &nerve->src->_gyh, k+d ) : NULL;
-    if( !gw && !gys ) continue;
-    _nzNerveBackward( nerve, g->_gz->buf, _nzRingSlot( &nerve->src->_yh, k+d ), gw, gys );
-  }
-}
-
-/* set the adjoint of disabled neurons for zero. */
-static void _nzGanglionMaskDisabledAdjoint(nzGanglion *g, double *gz)
-{
-  int i, p, ns;
-
-  ns = _nzGanglionNS( g );
-  for( i=0; i<nzGanglionNeuronNum(g); i++ )
-    if( nzGanglionNeuronIsDisabled( g, i ) )
-      for( p=0; p<g->_sp_num; p++ ) gz[i*ns+g->_sp_off[p]] = 0;
-}
-
-/* vector-Jacobian product of the output function of a ganglion at k steps before: gz = (dF/dz)^T gy.
- * For a ganglion with dropout, the outputs are y = m F(z) with the mask m, so that gz = (dF/dz)^T (m gy),
- * where F(z) is recomputed, since the history keeps the outputs after dropout. */
-static void _nzGanglionOutputVJP(nzGanglion *g, int k, const double *z, const double *y, const double *gy, double *gz)
-{
-  const double *m;
-  int i, p, ns, off;
-
-  ns = _nzGanglionNS( g );
-  if( g->_mh.data ){
-    m = _nzRingSlot( &g->_mh, k );
-    for( p=0; p<g->_sp_num; p++ )
-      nzFuncF( &g->func, nzGanglionNeuronNum(g), z+g->_sp_off[p], g->_y0->buf+g->_sp_off[p], ns );
-    for( i=0; i<nzGanglionNeuronNum(g); i++ )
-      for( p=0; p<g->_sp_num; p++ ){
-        off = i*ns + g->_sp_off[p];
-        g->_dy->buf[off] = m[off] * gy[off];
-      }
-    y = g->_y0->buf;
-    gy = g->_dy->buf;
-  }
-  for( p=0; p<g->_sp_num; p++ )
-    nzFuncVJP( &g->func, nzGanglionNeuronNum(g), z+g->_sp_off[p], y+g->_sp_off[p], gy+g->_sp_off[p], gz+g->_sp_off[p], ns );
-  _nzGanglionMaskDisabledAdjoint( g, gz );
-}
-
-/* vector-Jacobian product of a step of dynamics of a ganglion at k steps before. */
-static void _nzGanglionStepVJP(nzGanglion *g, int k, double dt, double *work)
-{
-  double x[NZ_DYN_STATE_MAX], gxn[NZ_DYN_STATE_MAX], gx[NZ_DYN_STATE_MAX], *xb, *zb, gz;
-  int ks, i, p, q, ns, off, xs;
-
-  ks = nzDynStateNum( &g->dyn );
-  ns = _nzGanglionNS( g );
-  xs = g->x->stride[0];
-  xb = _nzRingSlot( &g->_xh, k );
-  zb = _nzRingSlot( &g->_zh, k );
-  for( i=0; i<nzGanglionNeuronNum(g); i++ )
-    for( p=0; p<g->_sp_num; p++ ){
-      off = i*ns + g->_sp_off[p];
-      for( q=0; q<ks; q++ ){
-        x[q] = xb[q*xs+off];
-        gxn[q] = g->_gxn->buf[q*xs+off];
-        gx[q] = 0;
-      }
-      gz = 0;
-      nzDynStepVJP( &g->dyn, x, zb[off], dt, gxn, gx, &gz, work );
-      for( q=0; q<ks; q++ ) g->_gx->buf[q*xs+off] += gx[q];
-      g->_gz->buf[off] = gz;
+    if( _nzNerveIsBias( nerve ) ){
+      _nzNerveBackwardAt( nerve, g->_gz->buf, k, kmax, accumulate );
+      continue;
     }
+    memset( gc, 0, sizeof(double) * g->_c->stride[0] );
+    for( r=0; r<zTensorRowNum( g->z ); r++ ){
+      off = zTensorRowBufNC( g->z, r ) - g->z->buf;
+      for( l=0; l<g->_c_num; l++ ) g->_cp[l] = _nzGanglionContrib( g, l ) + off;
+      nzCombineVJP( g->combine, g->_c_num, g->_cp, j, len, g->_gz->buf + off, gc + off );
+    }
+    _nzNerveBackwardAt( nerve, gc, k, kmax, accumulate );
+    j++;
+  }
 }
 
 /* backward pass of truncated BPTT. */
@@ -167,13 +118,13 @@ double _nzNetBackward(nzNet *net, bool accumulate)
       else
         _nzGanglionStepVJP( g, k, net->dt, net->_work );
       _nzGanglionMaskDisabledAdjoint( g, g->_gz->buf );
-      _nzGanglionBackwardNerves( g, k, kmax, accumulate );
+      g->_backward_in( g, k, kmax, accumulate );
     }
     for( i=net->ganglion_num-1; i>=0; i-- ){ /* (2) */
       g = net->_order[i];
       if( !_nzGanglionIsStatic( g ) ) continue;
       _nzGanglionOutputVJP( g, k, _nzRingSlot( &g->_zh, k ), _nzRingSlot( &g->_yh, k ), _nzRingSlot( &g->_gyh, k ), g->_gz->buf );
-      _nzGanglionBackwardNerves( g, k, kmax, accumulate );
+      g->_backward_in( g, k, kmax, accumulate );
     }
     for( i=0; i<net->ganglion_num; i++ ){ /* (3) */
       g = net->_order[i];
@@ -190,29 +141,6 @@ double _nzNetBackward(nzNet *net, bool accumulate)
     }
   }
   return l;
-}
-
-/* accumulate the derivatives of the output function of neurons of a ganglion at the latest inputs of the
- * output function (the internal states before the latest step for a ganglion with dynamics), averaged
- * over the spatial positions. */
-static void _nzGanglionAccumFuncGrad(nzGanglion *g)
-{
-  const double *u;
-  double y, dy, one = 1, sum;
-  int i, p, ns, off;
-
-  u = nzGanglionHasDyn( g ) ? _nzRingSlot( &g->_xh, 0 ) : _nzRingSlot( &g->_zh, 0 ); /* as the backward pass */
-  ns = _nzGanglionNS( g );
-  for( i=0; i<nzGanglionNeuronNum(g); i++ ){
-    for( sum=0, p=0; p<g->_sp_num; p++ ){
-      off = i*ns + g->_sp_off[p];
-      nzFuncF( &g->func, 1, u+off, &y, 1 ); /* recomputed, since y may be dropped out */
-      nzFuncJVP( &g->func, 1, u+off, &y, &one, &dy, 1 );
-      sum += dy;
-    }
-    zTensorElem1NC( g->_funcgrad, i ) += sum / g->_sp_num;
-  }
-  g->_funcgrad_count++;
 }
 
 /* compute and accumulate the gradient of the current loss. */
