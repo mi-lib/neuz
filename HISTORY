@@ -1,3 +1,4 @@
+2026.12.17. Added an example lstm_test. [example]
 2026.12.17. Replaced src/neuz_internal.h by include/neuz/neuz_synapse_internal.h, neuz_ganglion_internal.h, neuz_nerve_internal.h and neuz_net_internal.h. [neuz_synapse_internal, neuz_ganglion_internal, neuz_nerve_internal, neuz_net_internal, neuz_internal]
 2026.12.17. Moved _nzGanglionLoss, _nzGanglionMaskDisabledAdjoint, _nzGanglionOutputVJP, _nzGanglionStepVJP, and _nzGanglionAccumFuncGrad to neuz_ganglion.c, and made them non-static. [neuz_ganglion, neuz_net_train]
 2026.12.17. Moved _nzGanglionOutput, _nzGanglionMaskDisabled, _nzGanglionDrawMask, _nzGanglionApplyMask, and _nzGanglionStep to neuz_ganglion.c, and made them non-static. [neuz_ganglion, neuz_net_update]

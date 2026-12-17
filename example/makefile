@@ -13,5 +13,6 @@ all: $(TARGET)
 	$(CC) $(CFLAGS) -o $@ $< $(LINK)
 %: %.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $< $(LINKCXX)
+# every file written by an example is named out_<example>_* so as to be removed by clean.
 clean :
-	rm -f *.o *~ core *test *.zbd xor_learned.ztk ae_s ae_c [0-9] [0-9]?
+	rm -f *.o *~ core *test out_*

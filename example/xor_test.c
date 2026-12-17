@@ -23,8 +23,8 @@ int main(int argc, char *argv[])
   const int num_train = 1000;
 
   zRandInit();
-  if( !nzNetReadZBD( &net, "xor_learned.zbd" ) ){
-    if( !nzNetReadZTK( &net, "xor_learned.ztk" ) ){
+  if( !nzNetReadZBD( &net, "out_xor_learned.zbd" ) ){
+    if( !nzNetReadZTK( &net, "out_xor_learned.ztk" ) ){
       if( !nzNetReadZTK( &net, "xor.ztk" ) )
         return EXIT_FAILURE;
       printf( "network initialized.\n" );
@@ -42,8 +42,8 @@ int main(int argc, char *argv[])
     loss = run( &net, i );
     printf( "%g xor %g -> %g (loss = %g)\n", u[i][0], u[i][1], nzGanglionYElem(nzNetFindGanglion(&net,"out"),0), loss );
   }
-  nzNetWriteZTK( &net, "xor_learned.ztk", NZ_SAVE_LEARNING );
-  nzNetWriteZBD( &net, "xor_learned.zbd", NZ_SAVE_LEARNING );
+  nzNetWriteZTK( &net, "out_xor_learned.ztk", NZ_SAVE_LEARNING );
+  nzNetWriteZBD( &net, "out_xor_learned.zbd", NZ_SAVE_LEARNING );
   nzNetDestroy( &net );
   return EXIT_SUCCESS;
 }

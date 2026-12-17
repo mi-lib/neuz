@@ -6,8 +6,8 @@
  * last period. The learning rate decays as r0 / ( 1 + a k ) for the convergence under the noise of
  * online learning.
  * output: period, the number of neurons of the growing layer, and the mean losses of the growing layer
- * and the fixed layer (for gnuplot). The files named by the number of neurons of the growing layer
- * contain the input, the target and the outputs of the two networks. */
+ * and the fixed layer (for gnuplot). The files out_grow_N, where N is the number of neurons of the growing
+ * layer, contain the input, the target and the outputs of the two networks. */
 #include <neuz/neuz.h>
 
 double target(double x){ return sin( 6 * x ) * exp( -x * x ); }
@@ -62,7 +62,7 @@ void output(learner_t *grow, learner_t *fixed)
   int i;
   double x;
 
-  sprintf( filename, "%d", nzGanglionNeuronNum(grow->hidden) );
+  sprintf( filename, "out_grow_%d", nzGanglionNeuronNum(grow->hidden) );
   if( !( fp = fopen( filename, "w" ) ) ){
     ZOPENERROR( filename );
     return;
