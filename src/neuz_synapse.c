@@ -44,12 +44,12 @@ void _nzSynapseFree(nzSynapse *syn)
 bool _nzSynapsePrepareTrain(nzSynapse *syn, int nstate)
 {
   if( nstate >= 1 ){
-    if( !syn->m && !( syn->m = zTensorAllocCapacity( syn->w->rank, syn->w->shape, syn->w->capacity ) ) ) return false;
+    if( !syn->m && !( syn->m = zTensorAllocCapacity( syn->w->rank, syn->w->size, syn->w->capacity ) ) ) return false;
   } else{
     zTensorFree( syn->m ); syn->m = NULL;
   }
   if( nstate >= 2 ){
-    if( !syn->v && !( syn->v = zTensorAllocCapacity( syn->w->rank, syn->w->shape, syn->w->capacity ) ) ) return false;
+    if( !syn->v && !( syn->v = zTensorAllocCapacity( syn->w->rank, syn->w->size, syn->w->capacity ) ) ) return false;
   } else{
     zTensorFree( syn->v ); syn->v = NULL;
   }

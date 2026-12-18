@@ -229,12 +229,12 @@ static bool _nzGanglionPrepareInsert(nzNet *net, nzGanglion *g)
   /* synapses and RLS learners may be short of capacity even if the ganglion has room */
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
-    if( nerve->dst == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,true), zTensorShape(t,_nzNerveAxis(nerve,true))+1 ) ) return false );
-    if( nerve->src == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,false), zTensorShape(t,_nzNerveAxis(nerve,false))+1 ) ) return false );
+    if( nerve->dst == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,true), zTensorSize(t,_nzNerveAxis(nerve,true))+1 ) ) return false );
+    if( nerve->src == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,false), zTensorSize(t,_nzNerveAxis(nerve,false))+1 ) ) return false );
   }
   for( i=0; i<net->ganglion_num; i++ )
     if( net->ganglion[i]->rls && _nzRLSBlockNum( net->ganglion[i], g ) > 0 &&
-        !_nzRLSReserve( net->ganglion[i]->rls, zTensorShape(net->ganglion[i]->rls->P,0) + _nzRLSBlockNum( net->ganglion[i], g ) ) )
+        !_nzRLSReserve( net->ganglion[i]->rls, zTensorSize(net->ganglion[i]->rls->P,0) + _nzRLSBlockNum( net->ganglion[i], g ) ) )
       return false;
   return true;
 }
@@ -412,7 +412,7 @@ static void _nzRLSDeleteIndex(nzRLS *rls, int d)
   int n, a, b, ps;
   double *P, pdd;
 
-  n = zTensorShape( rls->P, 0 );
+  n = zTensorSize( rls->P, 0 );
   ps = rls->P->stride[0];
   P = rls->P->buf;
   if( ( pdd = P[d*ps+d] ) != 0 )
@@ -513,12 +513,12 @@ static void _nzTensorSliceDivide(zTensor t, int axis, int from, int to, bool div
 
   if( !t ) return;
   for( num=1, i=0; i<t->rank; i++ )
-    if( i != axis ) num *= t->shape[i];
+    if( i != axis ) num *= t->size[i];
   for( j=0; j<num; j++ ){
     for( off=0, r=j, i=t->rank-1; i>=0; i-- ){
       if( i == axis ) continue;
-      off += ( r % t->shape[i] ) * t->stride[i];
-      r /= t->shape[i];
+      off += ( r % t->size[i] ) * t->stride[i];
+      r /= t->size[i];
     }
     p = t->buf + off;
     if( divide ){
@@ -623,12 +623,12 @@ static double _nzTensorSliceSqrNorm(const zTensorStruct *t, int axis, int pos)
   double v, s = 0;
 
   for( num=1, i=0; i<t->rank; i++ )
-    if( i != axis ) num *= t->shape[i];
+    if( i != axis ) num *= t->size[i];
   for( j=0; j<num; j++ ){
     for( off=pos*t->stride[axis], r=j, i=t->rank-1; i>=0; i-- ){
       if( i == axis ) continue;
-      off += ( r % t->shape[i] ) * t->stride[i];
-      r /= t->shape[i];
+      off += ( r % t->size[i] ) * t->stride[i];
+      r /= t->size[i];
     }
     v = t->buf[off];
     s += v * v;
@@ -681,7 +681,7 @@ static bool _nzRingShapeIs(const zTensorRing *ring, const zTensorStruct *t)
 
   if( !ring->data || ring->data->rank != t->rank + 1 ) return false;
   for( i=0; i<t->rank; i++ )
-    if( ring->data->shape[i+1] != t->shape[i] || ring->data->stride[i+1] != t->stride[i] ) return false;
+    if( ring->data->size[i+1] != t->size[i] || ring->data->stride[i+1] != t->stride[i] ) return false;
   return true;
 }
 
@@ -690,33 +690,33 @@ static bool _nzGanglionCheck(const nzGanglion *g)
 {
   int i;
 
-  if( !zTensorShapeIsEqual( g->z, g->y ) || !zTensorShapeIsEqual( g->z, g->_gz ) || !zTensorShapeIsEqual( g->z, g->_dy ) ||
-      ( g->target && !zTensorShapeIsEqual( g->z, g->target ) ) ||
-      ( g->loss_weight && !zTensorShapeIsEqual( g->z, g->loss_weight ) ) ||
+  if( !zTensorSizeIsEqual( g->z, g->y ) || !zTensorSizeIsEqual( g->z, g->_gz ) || !zTensorSizeIsEqual( g->z, g->_dy ) ||
+      ( g->target && !zTensorSizeIsEqual( g->z, g->target ) ) ||
+      ( g->loss_weight && !zTensorSizeIsEqual( g->z, g->loss_weight ) ) ||
       zIndexSizeNC(g->id) != nzGanglionNeuronNum(g) || zIndexSizeNC(g->disabled) != nzGanglionNeuronNum(g) ||
-      ( g->_funcgrad && ( g->_funcgrad->rank != 1 || zTensorShape(g->_funcgrad,0) != nzGanglionNeuronNum(g) ) ) ) goto FAILURE;
+      ( g->_funcgrad && ( g->_funcgrad->rank != 1 || zTensorSize(g->_funcgrad,0) != nzGanglionNeuronNum(g) ) ) ) goto FAILURE;
   for( i=0; i<g->z->rank; i++ )
     if( g->z->stride[i] != g->y->stride[i] ) goto FAILURE;
   if( !_nzRingShapeIs( &g->_yh, g->y ) || !_nzRingShapeIs( &g->_zh, g->z ) || !_nzRingShapeIs( &g->_gyh, g->y ) ) goto FAILURE;
   if( g->dropout > 0 ){
-    if( !g->_mask || !g->_y0 || !zTensorShapeIsEqual( g->z, g->_mask ) || !zTensorShapeIsEqual( g->z, g->_y0 ) ||
+    if( !g->_mask || !g->_y0 || !zTensorSizeIsEqual( g->z, g->_mask ) || !zTensorSizeIsEqual( g->z, g->_y0 ) ||
         !_nzRingShapeIs( &g->_mh, g->y ) ) goto FAILURE;
     for( i=0; i<g->z->rank; i++ )
       if( g->z->stride[i] != g->_mask->stride[i] || g->z->stride[i] != g->_y0->stride[i] ) goto FAILURE;
   }
   if( nzGanglionHasDyn( g ) ){
-    if( !g->x || g->x->rank != g->z->rank + 1 || zTensorShape(g->x,0) != nzDynStateNum( &g->dyn ) ) goto FAILURE;
+    if( !g->x || g->x->rank != g->z->rank + 1 || zTensorSize(g->x,0) != nzDynStateNum( &g->dyn ) ) goto FAILURE;
     for( i=0; i<g->z->rank; i++ )
-      if( zTensorShape(g->x,i+1) != g->z->shape[i] || zTensorStride(g->x,i+1) != g->z->stride[i] ) goto FAILURE;
-    if( !zTensorShapeIsEqual( g->x, g->_gx ) || !zTensorShapeIsEqual( g->x, g->_gxn ) || !_nzRingShapeIs( &g->_xh, g->x ) ) goto FAILURE;
+      if( zTensorSize(g->x,i+1) != g->z->size[i] || zTensorStride(g->x,i+1) != g->z->stride[i] ) goto FAILURE;
+    if( !zTensorSizeIsEqual( g->x, g->_gx ) || !zTensorSizeIsEqual( g->x, g->_gxn ) || !_nzRingShapeIs( &g->_xh, g->x ) ) goto FAILURE;
   }
   if( g->combine != &nz_combine_sum ){
-    if( !g->_c || !g->_cp || g->_c->rank != g->z->rank + 1 || zTensorShape(g->_c,0) != g->_c_num + 1 ) goto FAILURE;
+    if( !g->_c || !g->_cp || g->_c->rank != g->z->rank + 1 || zTensorSize(g->_c,0) != g->_c_num + 1 ) goto FAILURE;
     for( i=0; i<g->z->rank; i++ )
-      if( zTensorShape(g->_c,i+1) != g->z->shape[i] || zTensorStride(g->_c,i+1) != g->z->stride[i] ) goto FAILURE;
+      if( zTensorSize(g->_c,i+1) != g->z->size[i] || zTensorStride(g->_c,i+1) != g->z->stride[i] ) goto FAILURE;
   }
-  if( g->rls && ( !g->rls->P || zTensorShape(g->rls->P,0) != _nzRLSDim( g, NULL ) ||
-      zTensorShape(g->rls->P,1) != zTensorShape(g->rls->P,0) ) ) goto FAILURE;
+  if( g->rls && ( !g->rls->P || zTensorSize(g->rls->P,0) != _nzRLSDim( g, NULL ) ||
+      zTensorSize(g->rls->P,1) != zTensorSize(g->rls->P,0) ) ) goto FAILURE;
   return true;
  FAILURE:
   ZRUNERROR( NZ_ERR_SHAPE_MISMATCH, zName(g), "its workspace" );
@@ -734,8 +734,8 @@ bool nzNetCheck(const nzNet *net)
     if( !_nzGanglionCheck( net->ganglion[i] ) ) return false;
   for( i=0; i<net->nerve_num; i++ ){
     syn = net->nerve[i]->syn;
-    if( !net->nerve[i]->com->check( net->nerve[i] ) || !zTensorShapeIsEqual( syn->w, syn->g ) ||
-        ( syn->m && !zTensorShapeIsEqual( syn->w, syn->m ) ) || ( syn->v && !zTensorShapeIsEqual( syn->w, syn->v ) ) ){
+    if( !net->nerve[i]->com->check( net->nerve[i] ) || !zTensorSizeIsEqual( syn->w, syn->g ) ||
+        ( syn->m && !zTensorSizeIsEqual( syn->w, syn->m ) ) || ( syn->v && !zTensorSizeIsEqual( syn->w, syn->v ) ) ){
       ZRUNERROR( NZ_ERR_SYNAPSE_SHAPE, zName(syn) );
       return false;
     }

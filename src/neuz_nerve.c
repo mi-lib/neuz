@@ -21,7 +21,7 @@ static bool _nzGanglionSpatialIsEqual(const nzGanglion *g1, const nzGanglion *g2
 
   if( g1->z->rank != g2->z->rank ) return false;
   for( i=1; i<g1->z->rank; i++ )
-    if( g1->z->shape[i] != g2->z->shape[i] ) return false;
+    if( g1->z->size[i] != g2->z->size[i] ) return false;
   return true;
 }
 
@@ -37,7 +37,7 @@ static int _nzNerveFanOutKernel(const nzNerve *nerve)
   int i, n;
 
   n = nzGanglionNeuronNum( nerve->dst );
-  for( i=2; i<nerve->syn->w->rank; i++ ) n *= zTensorShape( nerve->syn->w, i );
+  for( i=2; i<nerve->syn->w->rank; i++ ) n *= zTensorSize( nerve->syn->w, i );
   return n;
 }
 
@@ -85,9 +85,9 @@ static void _nzNerveInitRowRandom(nzNerve *nerve, int pos)
     for( i=0; i<nrow; i++ ) zTensorRowBufNC( w, i )[pos] = zRandF( -r, r );
     return;
   }
-  for( inner=1, a=axis+1; a<w->rank-1; a++ ) inner *= w->shape[a];
+  for( inner=1, a=axis+1; a<w->rank-1; a++ ) inner *= w->size[a];
   for( i=0; i<nrow; i++ ){
-    if( ( i / inner ) % w->shape[axis] != pos ) continue;
+    if( ( i / inner ) % w->size[axis] != pos ) continue;
     for( p=zTensorRowBufNC( w, i ), j=0; j<len; j++ ) p[j] = zRandF( -r, r );
   }
 }
@@ -302,7 +302,7 @@ static bool _nzNerveDenseShape(const nzNerve *nerve, int *rank, int shape[], int
     return true;
   }
   if( dst->z->rank == 1 && !nerve->transpose ){
-    for( i=0; i<nsp; i++ ) shape[i+2] = capacity[i+2] = src->z->shape[i+1];
+    for( i=0; i<nsp; i++ ) shape[i+2] = capacity[i+2] = src->z->size[i+1];
     *rank = nsp + 2;
     return true;
   }
@@ -323,16 +323,16 @@ static bool _nzNerveDenseCheck(const nzNerve *nerve)
   if( dz->rank == 1 && sz->rank > 1 ){
     if( w->rank != nsp + 2 ) return false;
     for( i=0; i<nsp; i++ )
-      if( w->shape[i+2] != sz->shape[i+1] ) return false;
+      if( w->size[i+2] != sz->size[i+1] ) return false;
   } else
   if( sz->rank == 1 ){ /* broadcast */
     if( w->rank != 2 ) return false;
   } else{
     if( w->rank != 2 || dz->rank != sz->rank ) return false;
     for( i=1; i<sz->rank; i++ )
-      if( sz->shape[i] != dz->shape[i] ) return false;
+      if( sz->size[i] != dz->size[i] ) return false;
   }
-  return w->shape[nerve->com->axis(nerve,true)] == dz->shape[0] && w->shape[nerve->com->axis(nerve,false)] == sz->shape[0];
+  return w->size[nerve->com->axis(nerve,true)] == dz->size[0] && w->size[nerve->com->axis(nerve,false)] == sz->size[0];
 }
 
 /* axis of the weights of a dense nerve that corresponds to the neurons of the destination or the source. */
@@ -410,10 +410,10 @@ static bool _nzConvSrc(const nzNerve *nerve, int p, int q, int *soff, int *woff)
   nsp = sz->rank - 1;
   *soff = *woff = 0;
   for( a=nsp-1; a>=0; a-- ){
-    o = p % dz->shape[a+1]; p /= dz->shape[a+1];
-    k = q % w->shape[a+2];  q /= w->shape[a+2];
+    o = p % dz->size[a+1]; p /= dz->size[a+1];
+    k = q % w->size[a+2];  q /= w->size[a+2];
     s = o * nerve->stride[a] - nerve->pad[a] + k;
-    if( s < 0 || s >= sz->shape[a+1] ) return false;
+    if( s < 0 || s >= sz->size[a+1] ) return false;
     *soff += s * sz->stride[a+1];
     *woff += k * w->stride[a+2];
   }
@@ -425,7 +425,7 @@ static int _nzConvKernelNum(const nzNerve *nerve)
 {
   int a, n = 1;
 
-  for( a=2; a<nerve->syn->w->rank; a++ ) n *= nerve->syn->w->shape[a];
+  for( a=2; a<nerve->syn->w->rank; a++ ) n *= nerve->syn->w->size[a];
   return n;
 }
 
@@ -511,8 +511,8 @@ static bool _nzNerveConvShape(const nzNerve *nerve, int *rank, int shape[], int 
   }
   for( i=0; i<nsp; i++ ){
     shape[i+2] = capacity[i+2] = nerve->ksize[i];
-    len = _nzConvLen( src->z->shape[i+1], nerve->ksize[i], nerve->stride[i], nerve->pad[i] );
-    if( len <= 0 || dst->z->shape[i+1] != len ){
+    len = _nzConvLen( src->z->size[i+1], nerve->ksize[i], nerve->stride[i], nerve->pad[i] );
+    if( len <= 0 || dst->z->size[i+1] != len ){
       ZRUNERROR( NZ_ERR_CONV_SHAPE, zName(dst), zName(src) );
       return false;
     }
@@ -533,10 +533,10 @@ static bool _nzNerveConvCheck(const nzNerve *nerve)
   nsp = sz->rank - 1;
   if( w->rank != nsp + 2 || dz->rank != sz->rank ) return false;
   for( i=0; i<nsp; i++ ){
-    len = sz->shape[i+1] + 2*nerve->pad[i] - w->shape[i+2];
-    if( len < 0 || dz->shape[i+1] != len / nerve->stride[i] + 1 ) return false;
+    len = sz->size[i+1] + 2*nerve->pad[i] - w->size[i+2];
+    if( len < 0 || dz->size[i+1] != len / nerve->stride[i] + 1 ) return false;
   }
-  return w->shape[0] == dz->shape[0] && w->shape[1] == sz->shape[0];
+  return w->size[0] == dz->size[0] && w->size[1] == sz->size[0];
 }
 
 /* fan-in of a convolution nerve. */
@@ -622,7 +622,7 @@ static bool _nzNerveElemShape(const nzNerve *nerve, int *rank, int shape[], int 
 {
   int i;
 
-  if( !zTensorShapeIsEqual( nerve->src->z, nerve->dst->z ) ) goto FAILURE;
+  if( !zTensorSizeIsEqual( nerve->src->z, nerve->dst->z ) ) goto FAILURE;
   for( i=0; i<nerve->src->z->rank; i++ )
     if( nerve->src->z->stride[i] != nerve->dst->z->stride[i] ) goto FAILURE;
   *rank = 1;
@@ -639,10 +639,10 @@ static bool _nzNerveElemCheck(const nzNerve *nerve)
 {
   int i;
 
-  if( !zTensorShapeIsEqual( nerve->src->z, nerve->dst->z ) ) return false;
+  if( !zTensorSizeIsEqual( nerve->src->z, nerve->dst->z ) ) return false;
   for( i=0; i<nerve->src->z->rank; i++ )
     if( nerve->src->z->stride[i] != nerve->dst->z->stride[i] ) return false;
-  return nerve->syn->w->rank == 1 && zTensorShape( nerve->syn->w, 0 ) == nzGanglionNeuronNum( nerve->dst );
+  return nerve->syn->w->rank == 1 && zTensorSize( nerve->syn->w, 0 ) == nzGanglionNeuronNum( nerve->dst );
 }
 
 /* the weights of a one-to-one nerve share the axis of neurons of the destination and the source. */
@@ -746,7 +746,7 @@ static bool _nzNerveSpreadShape(const nzNerve *nerve, int *rank, int shape[], in
   }
   shape[0] = nzGanglionNeuronNum(dst);         capacity[0] = nzGanglionNeuronCapacity(dst);
   shape[1] = nzGanglionNeuronNum(nerve->src);  capacity[1] = nzGanglionNeuronCapacity(nerve->src);
-  for( i=1; i<dst->z->rank; i++ ) shape[i+1] = capacity[i+1] = dst->z->shape[i];
+  for( i=1; i<dst->z->rank; i++ ) shape[i+1] = capacity[i+1] = dst->z->size[i];
   *rank = dst->z->rank + 1;
   return true;
 }
@@ -759,8 +759,8 @@ static bool _nzNerveSpreadCheck(const nzNerve *nerve)
 
   if( nerve->src->z->rank != 1 || w->rank != dz->rank + 1 ) return false;
   for( i=1; i<dz->rank; i++ )
-    if( w->shape[i+1] != dz->shape[i] ) return false;
-  return w->shape[0] == dz->shape[0] && w->shape[1] == nerve->src->z->shape[0];
+    if( w->size[i+1] != dz->size[i] ) return false;
+  return w->size[0] == dz->size[0] && w->size[1] == nerve->src->z->size[0];
 }
 
 static int _nzNerveSpreadFanIn(const nzNerve *nerve)
@@ -844,7 +844,7 @@ static bool _nzNerveModShape(const nzNerve *nerve, int *rank, int shape[], int c
 /* check if the weight of a modulated nerve has the expected shape. */
 static bool _nzNerveModCheck(const nzNerve *nerve)
 {
-  return nerve->syn->w->rank == 1 && zTensorShape( nerve->syn->w, 0 ) == 1 && _nzNerveModGangliaAreValid( nerve );
+  return nerve->syn->w->rank == 1 && zTensorSize( nerve->syn->w, 0 ) == 1 && _nzNerveModGangliaAreValid( nerve );
 }
 
 /* a modulated nerve has no axis of the weight along neurons. */

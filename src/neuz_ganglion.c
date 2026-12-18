@@ -172,9 +172,9 @@ bool nzGanglionGetY(const nzGanglion *g, zVec v)
 }
 
 /* gradient with respect to the outputs of a ganglion. */
-zTensor nzGanglionGradY(const nzGanglion *g, zTensor view, int shape[], int stride[])
+zTensor nzGanglionGradY(const nzGanglion *g, zTensor view)
 {
-  return g->_gyh.data ? zTensorRingGet( &g->_gyh, 0, view, shape, stride ) : NULL;
+  return g->_gyh.data ? zTensorRingGet( &g->_gyh, 0, view ) : NULL;
 }
 
 /* set the internal states of a ganglion for the initial values. */
@@ -258,7 +258,7 @@ bool _nzGanglionSetLoss(nzGanglion *g, const char *name, const double *prm)
     return false;
   }
   if( !( loss = nzLossQuery( name ) ) ) return false;
-  if( !g->target && !( g->target = zTensorAllocCapacity( g->z->rank, g->z->shape, g->z->capacity ) ) ) return false;
+  if( !g->target && !( g->target = zTensorAllocCapacity( g->z->rank, g->z->size, g->z->capacity ) ) ) return false;
   nzLossSet( &g->loss, loss, prm );
   return true;
 }
@@ -281,7 +281,7 @@ void _nzRLSReset(nzGanglion *g)
   int i;
 
   zTensorZero( g->rls->P );
-  for( i=0; i<zTensorShape(g->rls->P,0); i++ )
+  for( i=0; i<zTensorSize(g->rls->P,0); i++ )
     zTensorElem2NC( g->rls->P, i, i ) = 1.0 / g->rls->delta;
 }
 
@@ -377,7 +377,7 @@ bool nzGanglionConvSpatialSize(const nzGanglion *src, const int ksize[], const i
   }
   for( i=0; i<src->z->rank-1; i++ ){
     k = ksize && ksize[i] > 0 ? ksize[i] : 1;
-    if( ( spatial[i] = _nzConvLen( src->z->shape[i+1], k,
+    if( ( spatial[i] = _nzConvLen( src->z->size[i+1], k,
           stride && stride[i] > 0 ? stride[i] : 1, pad && pad[i] > 0 ? pad[i] : 0 ) ) == 0 ){
       ZRUNERROR( NZ_ERR_CONV_KERNEL, k, i, zName(src) );
       return false;

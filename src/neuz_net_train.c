@@ -291,7 +291,7 @@ static void _nzGanglionTrainRLS(nzGanglion *g)
   int n, i, j, k, a_, b, off, ns, ps;
 
   rls = g->rls;
-  n = zTensorShape( rls->P, 0 );
+  n = zTensorSize( rls->P, 0 );
   ps = rls->P->stride[0];
   phi = rls->_phi->buf;
   pphi = rls->_pphi->buf;

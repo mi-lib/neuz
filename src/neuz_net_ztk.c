@@ -441,7 +441,7 @@ static bool _nzGanglionTypeFPrintZTK(FILE *fp, int i, const void *obj){
   return true;
 }
 static bool _nzGanglionSizeFPrintZTK(FILE *fp, int i, const void *obj){
-  _nzZTKFPrintInts( fp, _nzZTKGanglion(obj)->z->shape, _nzZTKGanglion(obj)->z->rank );
+  _nzZTKFPrintInts( fp, _nzZTKGanglion(obj)->z->size, _nzZTKGanglion(obj)->z->rank );
   return true;
 }
 
@@ -659,7 +659,7 @@ static void *_nzGanglionLossWeightFromZTK(void *obj, int i, void *arg, ZTK *ztk)
 
   g = _nzZTKGanglion(obj);
   if( !nzGanglionHasLoss( g ) ||
-      ( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->shape, g->z->capacity ) ) ) ||
+      ( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->size, g->z->capacity ) ) ) ||
       !zTensorCopyFromZTK( g->loss_weight, ztk ) ){
     ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_GANGLION_LOSSWEIGHT, zName(g) );
     return NULL;
@@ -779,7 +779,7 @@ static void *_nzGanglionTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
     if( ( g = nzNetFindGanglion( data->net, data->name ) ) ){ /* override */
       if( g->z->rank != data->nsp + 1 || nzGanglionNeuronNum(g) != data->n || g->type != data->type ) goto INCONSISTENT;
       for( j=0; j<data->nsp; j++ )
-        if( g->z->shape[j+1] != data->spatial[j] ) goto INCONSISTENT;
+        if( g->z->size[j+1] != data->spatial[j] ) goto INCONSISTENT;
     } else{
       if( !( g = _nzNetAddGanglion( data->net, data->name, data->type, data->n, data->nsp, data->spatial, NULL ) ) ) return NULL;
       data->created = true;
@@ -860,7 +860,7 @@ static void *_nzSynapseValueFromZTK(void *obj, int i, void *arg, ZTK *ztk){
     return obj;
   }
   if( !( w = zTensorFromZTK( ztk ) ) ) return NULL;
-  if( !( syn = _nzSynapseAlloc( data->name, w->rank, w->shape, NULL ) ) ){
+  if( !( syn = _nzSynapseAlloc( data->name, w->rank, w->size, NULL ) ) ){
     zTensorFree( w );
     return NULL;
   }

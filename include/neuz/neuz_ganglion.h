@@ -134,7 +134,7 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
   void setTargetChannelElem2D(int c, int i, int j, double val);
   bool convSpatialSize(const int ksize[], const int stride[], const int pad[], int spatial[]) const;
   void initState();
-  zTensor gradY(zTensor view, int shape[], int stride[]) const;
+  zTensor gradY(zTensor view) const;
   bool disableNeuron(int id);
   bool enableNeuron(int id);
   void renumber(int *map);
@@ -155,7 +155,7 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzGanglion ){
 #define nzGanglionLoss(g)       ( &(g)->loss )
 #define nzGanglionTarget(g)     (g)->target
 #define nzGanglionLossWeight(g) (g)->loss_weight
-#define nzGanglionNeuronNum(g)  zTensorShape( (g)->z, 0 )
+#define nzGanglionNeuronNum(g)  zTensorSize( (g)->z, 0 )
 #define nzGanglionNeuronCapacity(g) zTensorCapacity( (g)->z, 0 )
 #define nzGanglionCapacityLeft(g) zTensorCapacityLeft( (g)->z, 0 )
 #define nzGanglionRank(g)       zTensorRank( (g)->z )
@@ -226,12 +226,12 @@ __NEUZ_EXPORT bool nzGanglionSetTarget(nzGanglion *g, const zVec v);
 /*! \brief the gradient of the loss with respect to the outputs of a ganglion.
  *
  * nzGanglionGradY() returns the gradient of the loss with respect to the outputs of a ganglion \a g at
- * the latest time computed by nzNetAccumGrad() or nzNetTrain(), as a view \a view with the arrays
- * \a shape and \a stride prepared by the user (of the rank of \a g).
+ * the latest time computed by nzNetAccumGrad() or nzNetTrain(), as a tensor \a view that borrows it.
+ * \a view has to be initialized by zTensorInit() in advance, and destroyed by zTensorDestroy() after use.
  * For an input ganglion, it is the vector-Jacobian product of the network, which can be given to
  * another network as the error signal of a linear loss.
  */
-__NEUZ_EXPORT zTensor nzGanglionGradY(const nzGanglion *g, zTensor view, int shape[], int stride[]);
+__NEUZ_EXPORT zTensor nzGanglionGradY(const nzGanglion *g, zTensor view);
 
 /*! \brief disable and enable neurons.
  *
@@ -310,7 +310,7 @@ inline void nzGanglion::setChannelElem2D(int c, int i, int j, double val){ nzGan
 inline double nzGanglion::targetChannelElem2D(int c, int i, int j) const { return nzGanglionTargetChannelElem2D( this, c, i, j ); }
 inline void nzGanglion::setTargetChannelElem2D(int c, int i, int j, double val){ nzGanglionSetTargetChannelElem2D( this, c, i, j, val ); }
 inline void nzGanglion::initState(){ nzGanglionInitState( this ); }
-inline zTensor nzGanglion::gradY(zTensor view, int shape[], int stride[]) const { return nzGanglionGradY( this, view, shape, stride ); }
+inline zTensor nzGanglion::gradY(zTensor view) const { return nzGanglionGradY( this, view ); }
 inline bool nzGanglion::disableNeuron(int id){ return nzGanglionDisableNeuron( this, id ); }
 inline bool nzGanglion::enableNeuron(int id){ return nzGanglionEnableNeuron( this, id ); }
 inline void nzGanglion::renumber(int *map = NULL){ nzGanglionRenumber( this, map ); }

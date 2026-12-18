@@ -606,7 +606,7 @@ bool divide_rows_equal(zTensor w, int i1, int i2)
 {
   int j;
 
-  for( j=0; j<zTensorShape(w,1); j++ )
+  for( j=0; j<zTensorSize(w,1); j++ )
     if( zTensorElem2NC(w,i1,j) != zTensorElem2NC(w,i2,j) ) return false;
   return true;
 }
@@ -617,7 +617,7 @@ bool divide_cols_valid(zTensor w, int j1, int j2, zTensor w0, int j0)
   int i;
   double r;
 
-  for( i=0; i<zTensorShape(w,0); i++ ){
+  for( i=0; i<zTensorSize(w,0); i++ ){
     if( !zIsTol( zTensorElem2NC(w,i,j1) + zTensorElem2NC(w,i,j2) - zTensorElem2NC(w0,i,j0), 1.0e-12 ) ) return false;
     if( zIsTiny( zTensorElem2NC(w0,i,j0) ) ) continue;
     r = fabs( zTensorElem2NC(w,i,j1) / zTensorElem2NC(w0,i,j0) - 0.5 );
@@ -863,7 +863,7 @@ zMat rls_corr(nzGanglion *g)
   zMat p, r;
   int n, i, j;
 
-  n = zTensorShape( g->rls->P, 0 );
+  n = zTensorSize( g->rls->P, 0 );
   p = zMatAllocSqr( n );
   r = zMatAllocSqr( n );
   for( i=0; i<n; i++ )
@@ -935,7 +935,7 @@ void assert_rls(void)
   zMatFree( r1 );
   /* insertion: the correlation matrix is extended by delta (neuron 1 of res is the 2nd of the regressor) */
   nzNetGanglionInsertNeuron( net, res, 1 );
-  result = zTensorShape(ro->rls->P,0) == 7 && zTensorElem2NC(ro->rls->P,2,2) == 1.0 / 0.01;
+  result = zTensorSize(ro->rls->P,0) == 7 && zTensorElem2NC(ro->rls->P,2,2) == 1.0 / 0.01;
   for( i=0; i<7; i++ )
     if( i != 2 && ( zTensorElem2NC(ro->rls->P,2,i) != 0 || zTensorElem2NC(ro->rls->P,i,2) != 0 ) ) result = false;
   zAssert( nzNetGanglionInsertNeuron (RLS), result && nzNetCheck( net ) );
@@ -948,7 +948,7 @@ bool rls_p_is_initial(nzGanglion *g, int n)
 {
   int i, j;
 
-  if( zTensorShape(g->rls->P,0) != n ) return false;
+  if( zTensorSize(g->rls->P,0) != n ) return false;
   for( i=0; i<n; i++ )
     for( j=0; j<n; j++ )
       if( zTensorElem2NC(g->rls->P,i,j) != ( i == j ? 1.0 / g->rls->delta : 0 ) ) return false;
@@ -990,7 +990,7 @@ void assert_rate_scale(void)
   rate_scale_run( net, in, ro, 5 );
   result = result && zTensorElem2NC( nzSynapseW(wout), 1, 3 ) != w0;
   /* a synapse not entering the RLS ganglion is learned by the gradient */
-  result = result && nzNetSetSynapseRateScale( net, wrec, 1 ) && !wrec->_rls && zTensorShape(ro->rls->P,0) == 7;
+  result = result && nzNetSetSynapseRateScale( net, wrec, 1 ) && !wrec->_rls && zTensorSize(ro->rls->P,0) == 7;
   rate_scale_run( net, in, ro, 5 );
   zAssert( nzNetSetSynapseRateScale + nzNetFreezeSynapse, result && nzNetCheck( net ) );
   /* while the capacity is locked, only the scale of a trainable synapse can be changed */
@@ -1296,7 +1296,7 @@ void assert_bias(void)
   c = nzNetAddGanglion( net, "c", 2, 2, sp, "identity" );
   out = nzNetAddGanglion( net, "out", 1, 0, NULL, "identity" );
   result = !nzGanglionBias( in ) && nzGanglionBias( h ) && nzGanglionBias( c ) && nzGanglionBias( out ) &&
-    zTensorShapeIs( nzSynapseW(nzGanglionBias(c)), 2, bs ) &&
+    zTensorSizeIs( nzSynapseW(nzGanglionBias(c)), 2, bs ) &&
     zTensorElem2NC( nzSynapseW(nzGanglionBias(h)), 0, 0 ) == 0 && zTensorElem2NC( nzSynapseW(nzGanglionBias(h)), 2, 0 ) == 0;
   zAssert( nzNetAddGanglion (default bias), result );
   /* a bias of a spatial ganglion is broadcast to all positions */
@@ -1387,7 +1387,7 @@ void assert_conv_size(void)
   g = nzNetAddGanglionConv( net, "c2", 5, s2, k2, s2d, p2d, "relu" );
   nerve = io_find_nerve( net, "image", "c2" );
   result = g && nzGanglionNeuronNum(g) == 5 && nzGanglionRank(g) == 3 &&
-    zTensorShape(nzGanglionY(g),1) == 12 && zTensorShape(nzGanglionY(g),2) == 20 && nzGanglionBias(g) &&
+    zTensorSize(nzGanglionY(g),1) == 12 && zTensorSize(nzGanglionY(g),2) == 20 && nzGanglionBias(g) &&
     nerve && nerve->com == &nz_nerve_conv && nerve->delay == 0 && nerve->ksize[0] == 5 && nerve->ksize[1] == 3 &&
     nerve->stride[0] == 2 && nerve->pad[1] == 1 && !zNamePtr(nerve) && !zNamePtr(nerve->syn) && nzNetCheck( net );
   num = nzNetGanglionNum( net );
@@ -2288,7 +2288,7 @@ void assert_spbias(void)
   net = spbias_net();
   h = nzNetFindGanglion( net, "h" );
   result = nzNetGanglionAddNeuron( net, h ) >= 0 && nzNetCheck( net ) &&
-    zTensorShape( nzGanglionBias( h )->w, 0 ) == 4;
+    zTensorSize( nzGanglionBias( h )->w, 0 ) == 4;
   zAssert( nzNetGanglionAddNeuron (spatial bias), result );
   net_free( net );
   /* I/O */

@@ -270,7 +270,7 @@ double nzNetCost(const nzNet *net)
       dyn += zTensorElemNum( g->z ) * nzDynSubstepNum( &g->dyn, net->dt ) * k * k;
     }
     if( g->rls ){
-      n = zTensorShape( g->rls->P, 0 );
+      n = zTensorSize( g->rls->P, 0 );
       rls += 3 * n * n + n * nzGanglionNeuronNum( g );
     }
   }

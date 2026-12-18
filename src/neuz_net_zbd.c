@@ -126,7 +126,7 @@ static bool _nzGanglionFWriteZBD(zBinFile *bf, const nzGanglion *g, bool as_inpu
   if( !_nzZBDWriteStr( bf, zNamePtr(g) ) ||
       zBinFileIntFWrite( bf, as_input ? NZ_GANGLION_INPUT : g->type ) < 1 ||
       zBinFileIntFWrite( bf, g->z->rank ) < 1 ||
-      zBinFileIntArrayFWrite( bf, g->z->shape, g->z->rank ) < (size_t)g->z->rank ||
+      zBinFileIntArrayFWrite( bf, g->z->size, g->z->rank ) < (size_t)g->z->rank ||
       !_nzZBDWriteStr( bf, as_input ? "identity" : nzFuncTypeStr( &g->func ) ) ||
       !_nzZBDWriteDoubles( bf, g->func.prm, as_input ? 0 : nzFuncPrmNum( &g->func ) ) ||
       !_nzZBDWriteStr( bf, nzCombineTypeStr( as_input ? &nz_combine_sum : g->combine ) ) ||
@@ -358,7 +358,7 @@ static bool _nzSynapseFReadZBD(zBinFile *bf, nzNet *net)
   if( !_nzZBDReadStr( bf, name, BUFSIZ ) ||
       zBinFileDoubleFRead( bf, &rate_scale ) < 1 ||
       !( w = zTensorFReadZBD( bf ) ) ) return false;
-  if( !( syn = _nzSynapseAlloc( name, w->rank, w->shape, NULL ) ) ){
+  if( !( syn = _nzSynapseAlloc( name, w->rank, w->size, NULL ) ) ){
     zTensorFree( w );
     return false;
   }
@@ -437,7 +437,7 @@ static bool _nzNetFReadZBDRecord(zBinFile *bf, nzNet *net)
   if( ( g = nzNetFindGanglion( net, name ) ) ){
     if( strcmp( item, "lossweight" ) == 0 ){
       if( !nzGanglionHasLoss( g ) ) return false;
-      if( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->shape, g->z->capacity ) ) ) return false;
+      if( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->size, g->z->capacity ) ) ) return false;
       t = g->loss_weight;
     } else
     if( strcmp( item, "P" ) == 0 ){

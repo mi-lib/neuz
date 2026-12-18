@@ -195,7 +195,7 @@ int nzNetCopySynapse(nzNet *dest, const nzNet *src)
     nerve = dest->nerve[i];
     if( !( n = _nzNetFindCorrespondingNerve( src, nerve ) ) ) continue;
     k = _nzNetSynapseIndex( dest, nerve->syn );
-    if( !zTensorShapeIs( nerve->syn->w, n->syn->w->rank, n->syn->w->shape ) ){
+    if( !zTensorSizeIs( nerve->syn->w, n->syn->w->rank, n->syn->w->size ) ){
       ZRUNERROR( NZ_ERR_COPY_SHAPE, zName(nerve->dst), zName(nerve->src) );
       goto FAILURE;
     }
@@ -348,7 +348,7 @@ bool nzNetSetLossWeight(nzNet *net, nzGanglion *g)
     ZRUNERROR( NZ_ERR_UNKNOWN_LOSS, "(none)" );
     return false;
   }
-  if( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->shape, g->z->capacity ) ) ) return false;
+  if( !g->loss_weight && !( g->loss_weight = zTensorAllocCapacity( g->z->rank, g->z->size, g->z->capacity ) ) ) return false;
   zTensorSetAll( g->loss_weight, 1 );
   return true;
 }
@@ -612,7 +612,7 @@ nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src
     }
     for( i=0; i<nsp; i++ ){
       if( syn && syn->w->rank == nsp + 2 )
-        nerve->ksize[i] = zTensorShape( syn->w, i+2 );
+        nerve->ksize[i] = zTensorSize( syn->w, i+2 );
       else
         nerve->ksize[i] = ksize && ksize[i] > 0 ? ksize[i] : 1;
       nerve->stride[i] = stride && stride[i] > 0 ? stride[i] : 1;
@@ -622,7 +622,7 @@ nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src
   if( syn ){
     nerve->syn = syn;
     if( !_nzNerveWeightShape( nerve, &rank, shape, capacity ) ) goto FAILURE;
-    if( !zTensorShapeIs( syn->w, rank, shape ) ){
+    if( !zTensorSizeIs( syn->w, rank, shape ) ){
       ZRUNERROR( NZ_ERR_SYNAPSE_SHAPE, zName(syn) );
       goto FAILURE;
     }
@@ -907,12 +907,12 @@ static bool _nzRingFit(zTensorRing *ring, int len, const zTensorStruct *t)
   if( ring->data ){
     if( ring->data->rank == t->rank + 1 ){
       for( i=0; i<t->rank; i++ )
-        if( ring->data->shape[i+1] != t->shape[i] || ring->data->capacity[i+1] != t->capacity[i] ) break;
+        if( ring->data->size[i+1] != t->size[i] || ring->data->capacity[i+1] != t->capacity[i] ) break;
       if( i == t->rank ) return zTensorRingResize( ring, len );
     }
     zTensorRingFree( ring );
   }
-  return zTensorRingAlloc( ring, len, t->rank, t->shape, t->capacity );
+  return zTensorRingAlloc( ring, len, t->rank, t->size, t->capacity );
 }
 
 /* fit a tensor of internal states of a ganglion to its dynamics. */
@@ -921,8 +921,8 @@ static bool _nzGanglionFitState(nzGanglion *g, zTensor *x)
   int *shape, *capacity, i;
   bool ret = true;
 
-  if( *x && zTensorShape(*x,0) == nzDynStateNum( &g->dyn ) && zTensorCapacity(*x,1) == nzGanglionNeuronCapacity(g) &&
-      zTensorShape(*x,1) == nzGanglionNeuronNum(g) ) return true;
+  if( *x && zTensorSize(*x,0) == nzDynStateNum( &g->dyn ) && zTensorCapacity(*x,1) == nzGanglionNeuronCapacity(g) &&
+      zTensorSize(*x,1) == nzGanglionNeuronNum(g) ) return true;
   zTensorFree( *x );
   if( !( shape = zAlloc( int, 2*(g->z->rank+1) ) ) ){
     ZALLOCERROR();
@@ -931,7 +931,7 @@ static bool _nzGanglionFitState(nzGanglion *g, zTensor *x)
   capacity = shape + g->z->rank + 1;
   shape[0] = capacity[0] = nzDynStateNum( &g->dyn );
   for( i=0; i<g->z->rank; i++ ){
-    shape[i+1] = g->z->shape[i];
+    shape[i+1] = g->z->size[i];
     capacity[i+1] = g->z->capacity[i];
   }
   if( !( *x = zTensorAllocCapacity( g->z->rank+1, shape, capacity ) ) ) ret = false;
@@ -948,7 +948,7 @@ static bool _nzGanglionPrepareRLS(nzGanglion *g)
   if( !( rls = g->rls ) ) return true;
   if( !_nzGanglionCheckRLS( g ) ) return false;
   n = _nzRLSDim( g, &cap );
-  if( rls->P && zTensorShape(rls->P,0) == n && zTensorCapacity(rls->P,0) >= cap ) return true;
+  if( rls->P && zTensorSize(rls->P,0) == n && zTensorCapacity(rls->P,0) >= cap ) return true;
   zTensorFree( rls->P );
   zTensorFree( rls->_phi );
   zTensorFree( rls->_pphi );
@@ -984,7 +984,7 @@ static bool _nzGanglionPrepareCombine(nzGanglion *g)
   for( m=0, i=0; i<g->_in_num; i++ )
     if( !_nzNerveIsBias( g->_in[i] ) ) m++;
   if( g->_c && g->_c_num == m && zTensorCapacity(g->_c,1) == nzGanglionNeuronCapacity(g) &&
-      zTensorShape(g->_c,1) == nzGanglionNeuronNum(g) ) return true;
+      zTensorSize(g->_c,1) == nzGanglionNeuronNum(g) ) return true;
   zTensorFree( g->_c ); g->_c = NULL;
   zFree( g->_cp );
   if( !( shape = zAlloc( int, 2*(g->z->rank+1) ) ) || !( g->_cp = zAlloc( const double*, m+1 ) ) ){
@@ -995,7 +995,7 @@ static bool _nzGanglionPrepareCombine(nzGanglion *g)
   capacity = shape + g->z->rank + 1;
   shape[0] = capacity[0] = m + 1;
   for( i=0; i<g->z->rank; i++ ){
-    shape[i+1] = g->z->shape[i];
+    shape[i+1] = g->z->size[i];
     capacity[i+1] = g->z->capacity[i];
   }
   if( !( g->_c = zTensorAllocCapacity( g->z->rank+1, shape, capacity ) ) ) ret = false;
@@ -1014,10 +1014,10 @@ static bool _nzGanglionPrepareDropout(nzGanglion *g, int len)
     return true;
   }
   if( !g->_mask ){
-    if( !( g->_mask = zTensorAllocCapacity( g->y->rank, g->y->shape, g->y->capacity ) ) ) return false;
+    if( !( g->_mask = zTensorAllocCapacity( g->y->rank, g->y->size, g->y->capacity ) ) ) return false;
     zTensorSetAll( g->_mask, 1 );
   }
-  if( !g->_y0 && !( g->_y0 = zTensorAllocCapacity( g->y->rank, g->y->shape, g->y->capacity ) ) ) return false;
+  if( !g->_y0 && !( g->_y0 = zTensorAllocCapacity( g->y->rank, g->y->size, g->y->capacity ) ) ) return false;
   return _nzRingFit( &g->_mh, len, g->y );
 }
 
@@ -1043,7 +1043,7 @@ bool _nzNetPrepare(nzNet *net)
         !_nzRingFit( &g->_zh, len, g->z ) ||
         !_nzRingFit( &g->_gyh, net->trainer.bptt_h, g->y ) ) return false;
     if( nzGanglionHasDyn( g ) ){
-      if( !g->x || zTensorShape(g->x,0) != nzDynStateNum( &g->dyn ) ){
+      if( !g->x || zTensorSize(g->x,0) != nzDynStateNum( &g->dyn ) ){
         if( !_nzGanglionFitState( g, &g->x ) ) return false;
         nzGanglionInitState( g );
       }

@@ -1,3 +1,5 @@
+2026.12.19. Modified nzGanglionGradY and nzGanglion::gradY not to take the arrays of sizes and strides of the view. [neuz_ganglion]
+2026.12.19. Reflected the new specifications of zTensor. [neuz_ganglion, neuz_nerve, neuz_net, neuz_net_update, neuz_net_train, neuz_net_restruct, neuz_net_ztk, neuz_net_zbd, neuz_synapse, test]
 2026.12.17. Updated README.md to introduce the new features. [all]
 2026.12.17. Added hh_fhn_test, a comparison of the responses of the Hodgkin-Huxley model and the FitzHugh-Nagumo model to step currents, constant currents (f-I curves) and a hyperpolarizing current (anode break excitation). [example]
 2026.12.17. Added mnist_test, a convolutional network that classifies the MNIST database given as the four IDX files by the command line arguments. [example]
