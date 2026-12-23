@@ -54,7 +54,7 @@ static void _nzDynFHNInit(double *x, const double *prm){
   int i;
   double v = -1, g, dg;
 
-  for( i=0; i<Z_MAX_ITER_NUM; i++ ){
+  for( i=0; i<ZM_MAX_ITER_NUM; i++ ){
     g = v - v*v*v/3 - ( v + prm[0] ) / prm[1];
     dg = 1 - v*v - 1 / prm[1];
     if( zIsTiny( dg ) || fabs( g ) < zTOL * 1.0e-3 ) break;
