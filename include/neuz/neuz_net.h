@@ -69,7 +69,8 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   nzGanglion *findGanglion(const char *name) const;
   nzNerve *findNerve(const char *name) const;
   nzSynapse *findSynapse(const char *name) const;
-  int copySynapse(const nzNet *src);
+  int copySynapse(nzNet *dest) const;
+  int copySynapse(nzNet &dest) const;
   nzGanglion *addGanglion(const char *name, int n, const char *func);
   nzGanglion *addGanglion(const char *name, int n, int spatial_num, const int spatial[], const char *func);
   nzGanglion *addGanglionConv(const char *name, int n, nzGanglion *src, const int ksize[], const int stride[], const int pad[], const char *func);
@@ -89,10 +90,10 @@ ZDEF_STRUCT( __NEUZ_CLASS_EXPORT, nzNet ){
   bool setBiasSpatial(nzGanglion *g, bool spatial);
   void enableDropout();
   void disableDropout();
-  nzNerve *connectGanglia(nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
-  nzNerve *connectGangliaConv(nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
-  nzNerve *connectGangliaElem(nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, const char *name, const char *synname);
-  nzNerve *connectGangliaMod(nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
+  nzNerve *connectGanglia(nzGanglion *src, nzGanglion *dest, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
+  nzNerve *connectGangliaConv(nzGanglion *src, nzGanglion *dest, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
+  nzNerve *connectGangliaElem(nzGanglion *src, nzGanglion *dest, int delay, nzSynapse *syn, const char *name, const char *synname);
+  nzNerve *connectGangliaMod(nzGanglion *src, nzGanglion *dest, nzGanglion *mod, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
   bool deleteNerve(nzNerve *nerve);
   bool deleteGanglion(nzGanglion *g);
   bool setDT(double dt);
@@ -174,7 +175,7 @@ __NEUZ_EXPORT nzSynapse *nzNetFindSynapse(const nzNet *net, const char *name);
  * synapse of \a dest corresponds to synapses of different shapes or to more than one synapse of \a src,
  * it returns -1 without changing \a dest.
  */
-__NEUZ_EXPORT int nzNetCopySynapse(nzNet *dest, const nzNet *src);
+__NEUZ_EXPORT int nzNetCopySynapse(const nzNet *src, nzNet *dest);
 
 /*! \brief add a ganglion to a network.
  *
@@ -301,20 +302,20 @@ __NEUZ_EXPORT bool nzNetSetBiasSpatial(nzNet *net, nzGanglion *g, bool spatial);
 
 /*! \brief add a nerve to a network.
  *
- * nzNetConnectGanglia() adds a dense nerve from a ganglion \a src to another ganglion \a dst with a delay
+ * nzNetConnectGanglia() adds a dense nerve from a ganglion \a src to another ganglion \a dest with a delay
  * \a delay (>= 0) to a network \a net. If \a syn is the null pointer, a new synapse named \a synname
  * (the null pointer for no name) is created and initialized by random numbers (by nzSynapseInitHe() if
- * the output function of \a dst is relu or leakyrelu, or nzSynapseInitGlorot() otherwise). Otherwise,
+ * the output function of \a dest is relu or leakyrelu, or nzSynapseInitGlorot() otherwise). Otherwise,
  * \a syn is shared, which is transposed if \a transpose is true.
  * A dense nerve from a ganglion without spatial axes to a ganglion with spatial axes adds the same
- * values at all spatial positions of \a dst (broadcast).
+ * values at all spatial positions of \a dest (broadcast).
  * \a src cannot be the constant ganglion for biases; use nzNetSetBias() instead.
  * nzNetConnectGangliaConv() adds a convolution nerve with kernel sizes \a ksize, strides \a stride and
  * zero paddings \a pad (all are arrays of the number of spatial axes; the null pointers for 1 and 0).
- * The spatial shape of \a dst has to be that of the result of the convolution.
+ * The spatial shape of \a dest has to be that of the result of the convolution.
  * nzNetConnectGangliaElem() adds a one-to-one nerve between ganglia of the same shape, the weights of a
  * new synapse of which are initialized to one (see nz_nerve_elem).
- * nzNetConnectGangliaMod() adds a modulated nerve from \a src to \a dst, the weights of which are the
+ * nzNetConnectGangliaMod() adds a modulated nerve from \a src to \a dest, the weights of which are the
  * outputs of a ganglion \a mod without delay (transposed if \a transpose is true) multiplied by the
  * scalar weight of a synapse initialized to one (see nz_nerve_mod).
  * \a name is the name of the nerve (the null pointer for no name).
@@ -324,10 +325,10 @@ __NEUZ_EXPORT bool nzNetSetBiasSpatial(nzNet *net, nzGanglion *g, bool spatial);
  * nzNetConnectGanglia(), nzNetConnectGangliaConv(), nzNetConnectGangliaElem() and
  * nzNetConnectGangliaMod() return a pointer to the new nerve, or the null pointer if they fail.
  */
-__NEUZ_EXPORT nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
-__NEUZ_EXPORT nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
-__NEUZ_EXPORT nzNerve *nzNetConnectGangliaElem(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, const char *name, const char *synname);
-__NEUZ_EXPORT nzNerve *nzNetConnectGangliaMod(nzNet *net, nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
+__NEUZ_EXPORT nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dest, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
+__NEUZ_EXPORT nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dest, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname);
+__NEUZ_EXPORT nzNerve *nzNetConnectGangliaElem(nzNet *net, nzGanglion *src, nzGanglion *dest, int delay, nzSynapse *syn, const char *name, const char *synname);
+__NEUZ_EXPORT nzNerve *nzNetConnectGangliaMod(nzNet *net, nzGanglion *src, nzGanglion *dest, nzGanglion *mod, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname);
 
 /*! \brief add a ganglion that receives a convolution.
  *
@@ -686,7 +687,8 @@ inline bool nzNet::capacityIsLocked() const { return nzNetCapacityIsLocked( this
 inline nzGanglion *nzNet::findGanglion(const char *name) const { return nzNetFindGanglion( this, name ); }
 inline nzNerve *nzNet::findNerve(const char *name) const { return nzNetFindNerve( this, name ); }
 inline nzSynapse *nzNet::findSynapse(const char *name) const { return nzNetFindSynapse( this, name ); }
-inline int nzNet::copySynapse(const nzNet *src){ return nzNetCopySynapse( this, src ); }
+inline int nzNet::copySynapse(nzNet *dest) const { return nzNetCopySynapse( this, dest ); }
+inline int nzNet::copySynapse(nzNet &dest) const { return nzNetCopySynapse( this, &dest ); }
 inline nzGanglion *nzNet::addGanglion(const char *name, int n, const char *func){ return nzNetAddGanglion( this, name, n, 0, NULL, func ); }
 inline nzGanglion *nzNet::addGanglion(const char *name, int n, int spatial_num, const int spatial[], const char *func){ return nzNetAddGanglion( this, name, n, spatial_num, spatial, func ); }
 inline nzGanglion *nzNet::addGanglionConv(const char *name, int n, nzGanglion *src, const int ksize[], const int stride[], const int pad[], const char *func){ return nzNetAddGanglionConv( this, name, n, src, ksize, stride, pad, func ); }
@@ -706,10 +708,10 @@ inline bool nzNet::setBias(nzGanglion *g, bool bias){ return nzNetSetBias( this,
 inline bool nzNet::setBiasSpatial(nzGanglion *g, bool spatial){ return nzNetSetBiasSpatial( this, g, spatial ); }
 inline void nzNet::enableDropout(){ nzNetEnableDropout( this ); }
 inline void nzNet::disableDropout(){ nzNetDisableDropout( this ); }
-inline nzNerve *nzNet::connectGanglia(nzGanglion *src, nzGanglion *dst, int delay = 0, nzSynapse *syn = NULL, bool transpose = false, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGanglia( this, src, dst, delay, syn, transpose, name, synname ); }
-inline nzNerve *nzNet::connectGangliaElem(nzGanglion *src, nzGanglion *dst, int delay = 0, nzSynapse *syn = NULL, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaElem( this, src, dst, delay, syn, name, synname ); }
-inline nzNerve *nzNet::connectGangliaMod(nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay = 0, nzSynapse *syn = NULL, bool transpose = false, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaMod( this, src, dst, mod, delay, syn, transpose, name, synname ); }
-inline nzNerve *nzNet::connectGangliaConv(nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[] = NULL, const int pad[] = NULL, nzSynapse *syn = NULL, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaConv( this, src, dst, delay, ksize, stride, pad, syn, name, synname ); }
+inline nzNerve *nzNet::connectGanglia(nzGanglion *src, nzGanglion *dest, int delay = 0, nzSynapse *syn = NULL, bool transpose = false, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGanglia( this, src, dest, delay, syn, transpose, name, synname ); }
+inline nzNerve *nzNet::connectGangliaElem(nzGanglion *src, nzGanglion *dest, int delay = 0, nzSynapse *syn = NULL, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaElem( this, src, dest, delay, syn, name, synname ); }
+inline nzNerve *nzNet::connectGangliaMod(nzGanglion *src, nzGanglion *dest, nzGanglion *mod, int delay = 0, nzSynapse *syn = NULL, bool transpose = false, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaMod( this, src, dest, mod, delay, syn, transpose, name, synname ); }
+inline nzNerve *nzNet::connectGangliaConv(nzGanglion *src, nzGanglion *dest, int delay, const int ksize[], const int stride[] = NULL, const int pad[] = NULL, nzSynapse *syn = NULL, const char *name = NULL, const char *synname = NULL){ return nzNetConnectGangliaConv( this, src, dest, delay, ksize, stride, pad, syn, name, synname ); }
 inline bool nzNet::deleteNerve(nzNerve *nerve){ return nzNetDeleteNerve( this, nerve ); }
 inline bool nzNet::deleteGanglion(nzGanglion *g){ return nzNetDeleteGanglion( this, g ); }
 inline bool nzNet::setDT(double dt){ return nzNetSetDT( this, dt ); }

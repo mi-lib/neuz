@@ -321,12 +321,12 @@ nzNet *io_net(void)
   return net;
 }
 
-nzNerve *io_find_nerve(nzNet *net, const char *src, const char *dst)
+nzNerve *io_find_nerve(nzNet *net, const char *src, const char *dest)
 {
   int i;
 
   for( i=0; i<nzNetNerveNum(net); i++ )
-    if( strcmp( zName(nzNetNerve(net,i)->src), src ) == 0 && strcmp( zName(nzNetNerve(net,i)->dst), dst ) == 0 )
+    if( strcmp( zName(nzNetNerve(net,i)->src), src ) == 0 && strcmp( zName(nzNetNerve(net,i)->dest), dest ) == 0 )
       return nzNetNerve(net,i);
   return NULL;
 }
@@ -334,7 +334,7 @@ nzNerve *io_find_nerve(nzNet *net, const char *src, const char *dst)
 /* run two networks with the same inputs and compare the outputs. */
 bool io_run_cmp(nzNet *n1, nzNet *n2, int step)
 {
-  const char *src[] = { "in", "img", NULL }, *dst[] = { "out", "ro", "c", NULL };
+  const char *src[] = { "in", "img", NULL }, *dest[] = { "out", "ro", "c", NULL };
   nzGanglion *g1, *g2;
   int i, k;
 
@@ -350,9 +350,9 @@ bool io_run_cmp(nzNet *n1, nzNet *n2, int step)
     }
     nzNetUpdate( n1 );
     nzNetUpdate( n2 );
-    for( i=0; dst[i]; i++ ){
-      g1 = nzNetFindGanglion( n1, dst[i] );
-      g2 = nzNetFindGanglion( n2, dst[i] );
+    for( i=0; dest[i]; i++ ){
+      g1 = nzNetFindGanglion( n1, dest[i] );
+      g2 = nzNetFindGanglion( n2, dest[i] );
       if( !zTensorEqual( nzGanglionY(g1), nzGanglionY(g2), 0 ) ) return false;
     }
   }
@@ -1069,15 +1069,15 @@ double copy_weight_sum(const nzNet *net)
   return s;
 }
 
-bool copy_nerve_equal(const nzNet *n1, const nzNet *n2, const char *src, const char *dst, int delay)
+bool copy_nerve_equal(const nzNet *n1, const nzNet *n2, const char *src, const char *dest, int delay)
 {
   nzNerve *a = NULL, *b = NULL;
   int i;
 
   for( i=0; i<nzNetNerveNum(n1); i++ )
-    if( strcmp( zName(nzNetNerve(n1,i)->src), src ) == 0 && strcmp( zName(nzNetNerve(n1,i)->dst), dst ) == 0 && nzNetNerve(n1,i)->delay == delay ) a = nzNetNerve(n1,i);
+    if( strcmp( zName(nzNetNerve(n1,i)->src), src ) == 0 && strcmp( zName(nzNetNerve(n1,i)->dest), dest ) == 0 && nzNetNerve(n1,i)->delay == delay ) a = nzNetNerve(n1,i);
   for( i=0; i<nzNetNerveNum(n2); i++ )
-    if( strcmp( zName(nzNetNerve(n2,i)->src), src ) == 0 && strcmp( zName(nzNetNerve(n2,i)->dst), dst ) == 0 && nzNetNerve(n2,i)->delay == delay ) b = nzNetNerve(n2,i);
+    if( strcmp( zName(nzNetNerve(n2,i)->src), src ) == 0 && strcmp( zName(nzNetNerve(n2,i)->dest), dest ) == 0 && nzNetNerve(n2,i)->delay == delay ) b = nzNetNerve(n2,i);
   return a && b && zTensorEqual( nzSynapseW(a->syn), nzSynapseW(b->syn), 0 );
 }
 
@@ -1092,7 +1092,7 @@ void assert_copy_synapse(void)
   b = copy_net( "b", "out2", 4, true );
   c = net_alloc( NULL );
   nzNetClone( b, c );
-  result = nzNetCopySynapse( b, a ) == 3 && /* in->h, h->h (delay 1) and bias->h */
+  result = nzNetCopySynapse( a, b ) == 3 && /* in->h, h->h (delay 1) and bias->h */
     copy_nerve_equal( a, b, "in", "h", 0 ) && copy_nerve_equal( a, b, "h", "h", 1 ) &&
     copy_nerve_equal( a, b, NZ_BIAS_NAME, "h", 0 ) &&
     copy_nerve_equal( b, c, "h", "h", 2 ) && copy_nerve_equal( b, c, "h", "out2", 0 ) &&
@@ -1103,7 +1103,7 @@ void assert_copy_synapse(void)
   c = copy_net( "c", "out", 5, false );
   s = copy_weight_sum( c );
   eprintf( "(an error message is expected)\n" );
-  result = nzNetCopySynapse( c, a ) == -1 && copy_weight_sum( c ) == s;
+  result = nzNetCopySynapse( a, c ) == -1 && copy_weight_sum( c ) == s;
   net_free( a );
   net_free( b );
   net_free( c );
@@ -1112,9 +1112,9 @@ void assert_copy_synapse(void)
   d = copy_siamese_net( "d", false );
   s = copy_weight_sum( c );
   eprintf( "(an error message is expected)\n" );
-  result = result && nzNetCopySynapse( c, d ) == -1 && copy_weight_sum( c ) == s;
+  result = result && nzNetCopySynapse( d, c ) == -1 && copy_weight_sum( c ) == s;
   /* two synapses correspond to a shared synapse */
-  result = result && nzNetCopySynapse( d, c ) == 4 && /* in->ha, in->hb and two biases */
+  result = result && nzNetCopySynapse( c, d ) == 4 && /* in->ha, in->hb and two biases */
     copy_nerve_equal( c, d, "in", "ha", 0 ) && copy_nerve_equal( c, d, "in", "hb", 0 );
   zAssert( nzNetCopySynapse (invalid correspondence), result );
   net_free( c );

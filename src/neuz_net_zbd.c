@@ -152,7 +152,7 @@ static bool _nzNerveFWriteZBD(zBinFile *bf, const nzNet *net, const _nzZBDSel *s
 
   if( !_nzZBDWriteStr( bf, zNamePtr(nerve) ) ||
       !_nzZBDWriteStr( bf, zNamePtr(nerve->src) ) ||
-      !_nzZBDWriteStr( bf, zNamePtr(nerve->dst) ) ||
+      !_nzZBDWriteStr( bf, zNamePtr(nerve->dest) ) ||
       zBinFileIntFWrite( bf, nerve->delay ) < 1 ||
       !_nzZBDWriteStr( bf, _nzZBDSynapseName( net, sel, nerve->syn, buf, BUFSIZ ) ) ||
       zBinFileIntFWrite( bf, nerve->transpose ? 1 : 0 ) < 1 ||
@@ -386,7 +386,7 @@ static nzSynapse *_nzNetFindSynapseZBD(const nzNet *net, const char *name)
 /* read a nerve. */
 static bool _nzNerveFReadZBD(zBinFile *bf, nzNet *net)
 {
-  char name[BUFSIZ], src[BUFSIZ], dst[BUFSIZ], synname[BUFSIZ], type[BUFSIZ];
+  char name[BUFSIZ], src[BUFSIZ], dest[BUFSIZ], synname[BUFSIZ], type[BUFSIZ];
   const nzNerveCom *com;
   int delay, transpose, nsp, *ksize = NULL;
   nzGanglion *gs, *gd;
@@ -395,14 +395,14 @@ static bool _nzNerveFReadZBD(zBinFile *bf, nzNet *net)
 
   if( !_nzZBDReadStr( bf, name, BUFSIZ ) ||
       !_nzZBDReadStr( bf, src, BUFSIZ ) ||
-      !_nzZBDReadStr( bf, dst, BUFSIZ ) ||
+      !_nzZBDReadStr( bf, dest, BUFSIZ ) ||
       zBinFileIntFRead( bf, &delay ) < 1 ||
       !_nzZBDReadStr( bf, synname, BUFSIZ ) ||
       zBinFileIntFRead( bf, &transpose ) < 1 ||
       !_nzZBDReadStr( bf, type, BUFSIZ ) ||
       !( com = nzNerveQuery( type ) ) ) return false;
-  if( !( gs = nzNetFindGanglion( net, src ) ) || !( gd = nzNetFindGanglion( net, dst ) ) ){
-    ZRUNERROR( NZ_ERR_GANGLION_NOT_FOUND, gs ? dst : src );
+  if( !( gs = nzNetFindGanglion( net, src ) ) || !( gd = nzNetFindGanglion( net, dest ) ) ){
+    ZRUNERROR( NZ_ERR_GANGLION_NOT_FOUND, gs ? dest : src );
     return false;
   }
   if( !( syn = _nzNetFindSynapseZBD( net, synname ) ) ){

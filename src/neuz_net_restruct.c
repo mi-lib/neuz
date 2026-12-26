@@ -130,7 +130,7 @@ bool nzNetGanglionReserve(nzNet *net, nzGanglion *g, int capacity)
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
     if( nerve->mod ) continue; /* the scalar weight of a modulated nerve */
-    if( nerve->dst == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,true), capacity ) ) return false );
+    if( nerve->dest == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,true), capacity ) ) return false );
     if( nerve->src == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,false), capacity ) ) return false );
   }
   for( i=0; i<net->ganglion_num; i++ ){
@@ -173,17 +173,17 @@ bool nzNetGanglionShrink(nzNet *net, nzGanglion *g)
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
     if( nerve->mod ) continue; /* the scalar weight of a modulated nerve */
-    if( nerve->dst == g && nerve->src == g ){
+    if( nerve->dest == g && nerve->src == g ){
       _nzSynapseForEachTensor( nerve->syn, t, if( !_nzTensorShrinkKeep( t, -1, 0 ) ) return false );
     } else
-    if( nerve->dst == g ){
+    if( nerve->dest == g ){
       axis = _nzNerveAxis( nerve, false );
       cap = nzGanglionNeuronCapacity( nerve->src );
       _nzSynapseForEachTensor( nerve->syn, t, if( !_nzTensorShrinkKeep( t, axis, cap ) ) return false );
     } else
     if( nerve->src == g ){
       axis = _nzNerveAxis( nerve, true );
-      cap = nzGanglionNeuronCapacity( nerve->dst );
+      cap = nzGanglionNeuronCapacity( nerve->dest );
       _nzSynapseForEachTensor( nerve->syn, t, if( !_nzTensorShrinkKeep( t, axis, cap ) ) return false );
     }
   }
@@ -212,7 +212,7 @@ static bool _nzGanglionPrepareInsert(nzNet *net, nzGanglion *g)
   if( nzGanglionCapacityLeft( g ) < 1 ) room = false;
   for( i=0; i<net->nerve_num && room; i++ ){
     nerve = net->nerve[i];
-    if( nerve->dst == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !_nzTensorHasRoom( t, _nzNerveAxis(nerve,true), 1 ) ) room = false );
+    if( nerve->dest == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !_nzTensorHasRoom( t, _nzNerveAxis(nerve,true), 1 ) ) room = false );
     if( nerve->src == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !_nzTensorHasRoom( t, _nzNerveAxis(nerve,false), 1 ) ) room = false );
   }
   for( i=0; i<net->ganglion_num && room; i++ )
@@ -229,7 +229,7 @@ static bool _nzGanglionPrepareInsert(nzNet *net, nzGanglion *g)
   /* synapses and RLS learners may be short of capacity even if the ganglion has room */
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
-    if( nerve->dst == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,true), zTensorSize(t,_nzNerveAxis(nerve,true))+1 ) ) return false );
+    if( nerve->dest == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,true), zTensorSize(t,_nzNerveAxis(nerve,true))+1 ) ) return false );
     if( nerve->src == g ) _nzSynapseForEachTensor( nerve->syn, t, if( !zTensorReserve( t, _nzNerveAxis(nerve,false), zTensorSize(t,_nzNerveAxis(nerve,false))+1 ) ) return false );
   }
   for( i=0; i<net->ganglion_num; i++ )
@@ -253,14 +253,14 @@ static void _nzNetMarkCoupledGanglia(nzNet *net, nzGanglion *g)
     for( i=0; i<net->nerve_num; i++ ){
       nerve = net->nerve[i];
       if( nerve->mod ) continue; /* rejected by _nzNetCoupledGangliaAreValid() */
-      if( nerve->dst->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,true);
+      if( nerve->dest->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,true);
       if( nerve->src->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,false);
     }
     for( changed=false, i=0; i<net->nerve_num; i++ ){
       nerve = net->nerve[i];
       if( nerve->mod ) continue;
-      if( !nerve->dst->_mark && ( nerve->syn->_mark & ( 1 << _nzNerveAxis(nerve,true) ) ) ){
-        nerve->dst->_mark = 1;
+      if( !nerve->dest->_mark && ( nerve->syn->_mark & ( 1 << _nzNerveAxis(nerve,true) ) ) ){
+        nerve->dest->_mark = 1;
         changed = true;
       }
       if( !nerve->src->_mark && ( nerve->syn->_mark & ( 1 << _nzNerveAxis(nerve,false) ) ) ){
@@ -284,8 +284,8 @@ static bool _nzNetCoupledGangliaAreValid(const nzNet *net)
     }
   for( i=0; i<net->nerve_num; i++ ){
     if( !( nerve = net->nerve[i] )->mod ) continue;
-    if( nerve->src->_mark || nerve->dst->_mark || nerve->mod->_mark ){
-      ZRUNERROR( NZ_ERR_MOD_RESTRUCT, zName( nerve->src->_mark ? nerve->src : nerve->dst->_mark ? nerve->dst : nerve->mod ) );
+    if( nerve->src->_mark || nerve->dest->_mark || nerve->mod->_mark ){
+      ZRUNERROR( NZ_ERR_MOD_RESTRUCT, zName( nerve->src->_mark ? nerve->src : nerve->dest->_mark ? nerve->dest : nerve->mod ) );
       return false;
     }
   }
@@ -377,7 +377,7 @@ int nzNetGanglionInsertNeuron(nzNet *net, nzGanglion *g, int pos)
     if( net->nerve[i]->src->_mark ) net->nerve[i]->syn->_mark |= 4 << _nzNerveAxis(net->nerve[i],false);
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
-    if( nerve->dst->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
+    if( nerve->dest->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
       _nzSynapseForEachTensor( nerve->syn, t, zTensorInsert( t, a, pos, 1, 0 ) );
       if( !( nerve->syn->_mark & ( 4 << a ) ) || a == _nzNerveAxis(nerve,false) ) nerve->com->init_row( nerve, pos );
       nerve->syn->_mark |= 1 << a;
@@ -490,7 +490,7 @@ bool nzNetGanglionDeleteNeuron(nzNet *net, nzGanglion *g, int id)
   for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
-    if( nerve->dst->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
+    if( nerve->dest->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
       _nzSynapseForEachTensor( nerve->syn, t, zTensorDelete( t, a, pos, 1 ) );
       nerve->syn->_mark |= 1 << a;
     }
@@ -585,7 +585,7 @@ int nzNetGanglionDivideNeuron(nzNet *net, nzGanglion *g, int id)
   for( i=0; i<net->synapse_num; i++ ) net->synapse[i]->_mark = 0;
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
-    if( nerve->dst->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,true);
+    if( nerve->dest->_mark ) nerve->syn->_mark |= 1 << _nzNerveAxis(nerve,true);
     if( nerve->src->_mark ) nerve->syn->_mark |= 4 << _nzNerveAxis(nerve,false);
   }
   for( i=0; i<net->synapse_num; i++ )
@@ -606,7 +606,7 @@ int nzNetGanglionDivideNeuron(nzNet *net, nzGanglion *g, int id)
   }
   for( i=0; i<net->nerve_num; i++ ){
     nerve = net->nerve[i];
-    if( nerve->dst->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
+    if( nerve->dest->_mark && !( nerve->syn->_mark & ( 1 << ( a = _nzNerveAxis(nerve,true) ) ) ) ){
       _nzTensorSliceDivide( nerve->syn->w, a, pos, pos+1, false );
       nerve->syn->_mark |= 1 << a;
     }

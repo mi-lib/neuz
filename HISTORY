@@ -1,3 +1,5 @@
+2026.12.26. Renamed a member dst of nzNerve, and arguments and variables dst and zdst to dest and zdest. [neuz_nerve, neuz_net, neuz_net_restruct, neuz_net_ztk, neuz_net_zbd, example, test]
+2026.12.26. Modified nzNetCopySynapse to receive the source and the destination in this order, and nzNet::copySynapse to receive the destination. [neuz_net, test]
 2026.12.24. Reflected renaming of ZM_MAX_ITER_NUM. [neuz_dyn]
 2026.12.19. Modified nzGanglionGradY and nzGanglion::gradY not to take the arrays of sizes and strides of the view. [neuz_ganglion]
 2026.12.19. Reflected the new specifications of zTensor. [neuz_ganglion, neuz_nerve, neuz_net, neuz_net_update, neuz_net_train, neuz_net_restruct, neuz_net_ztk, neuz_net_zbd, neuz_synapse, test]

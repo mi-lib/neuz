@@ -99,11 +99,11 @@ typedef struct{
 
 /* pass the outputs of a ganglion to another of the same shape through a frozen one-to-one nerve (for a
  * residual connection and the input of a layer normalization). */
-bool vit_pass(nzNet *net, nzGanglion *src, nzGanglion *dst)
+bool vit_pass(nzNet *net, nzGanglion *src, nzGanglion *dest)
 {
   nzNerve *nerve;
 
-  return ( nerve = nzNetConnectGangliaElem( net, src, dst, 0, NULL, NULL, NULL ) ) &&
+  return ( nerve = nzNetConnectGangliaElem( net, src, dest, 0, NULL, NULL, NULL ) ) &&
          nzNetFreezeSynapse( net, nerve->syn );
 }
 
@@ -120,11 +120,11 @@ nzGanglion *vit_add(nzNet *net, const char *prefix, const char *suffix, int n, c
 }
 
 /* connect a modulated nerve, the scalar weight of which is fixed. */
-bool vit_mod(nzNet *net, nzGanglion *src, nzGanglion *dst, nzGanglion *mod, bool transpose, double w)
+bool vit_mod(nzNet *net, nzGanglion *src, nzGanglion *dest, nzGanglion *mod, bool transpose, double w)
 {
   nzNerve *nerve;
 
-  if( !( nerve = nzNetConnectGangliaMod( net, src, dst, mod, 0, NULL, transpose, NULL, NULL ) ) ) return false;
+  if( !( nerve = nzNetConnectGangliaMod( net, src, dest, mod, 0, NULL, transpose, NULL, NULL ) ) ) return false;
   zTensorSetAll( nzSynapseW( nerve->syn ), w );
   return nzNetFreezeSynapse( net, nerve->syn );
 }

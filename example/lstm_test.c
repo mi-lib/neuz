@@ -114,11 +114,11 @@ int estimator_weight_num(estimator_t *est)
 }
 
 /* connect a one-to-one nerve, which is frozen so as to pass the values through without weights. */
-bool lstm_connect(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay)
+bool lstm_connect(nzNet *net, nzGanglion *src, nzGanglion *dest, int delay)
 {
   nzNerve *nerve;
 
-  return ( nerve = nzNetConnectGangliaElem( net, src, dst, delay, NULL, NULL, NULL ) ) &&
+  return ( nerve = nzNetConnectGangliaElem( net, src, dest, delay, NULL, NULL, NULL ) ) &&
          nzNetFreezeSynapse( net, nerve->syn );
 }
 

@@ -21,8 +21,8 @@ __BEGIN_DECLS
  * the shape of W and the operation *.
  * \a shape computes the shape and the capacity of the weights for the ganglia, and \a check checks if
  * the weights have the expected shape.
- * \a axis is the axis of the weights that corresponds to the neurons of the destination (\a dst is
- * true) or the source (\a dst is false), along which the weights are extended and shrunk when neurons
+ * \a axis is the axis of the weights that corresponds to the neurons of the destination (\a dest is
+ * true) or the source (\a dest is false), along which the weights are extended and shrunk when neurons
  * are inserted and deleted.
  * \a fan_in and \a fan_out are the fan-in and the fan-out for the initialization of the weights.
  * \a init initializes the weights, and \a init_row initializes the weights of a new neuron of the
@@ -36,7 +36,7 @@ ZDEF_DECLED_STRUCT( __NEUZ_CLASS_EXPORT, nzNerveCom ){
   const char *typestr;
   bool (* shape)(const nzNerve *nerve, int *rank, int shape[], int capacity[]);
   bool (* check)(const nzNerve *nerve);
-  int (* axis)(const nzNerve *nerve, bool dst);
+  int (* axis)(const nzNerve *nerve, bool dest);
   int (* fan_in)(const nzNerve *nerve);
   int (* fan_out)(const nzNerve *nerve);
   void (* init)(nzNerve *nerve);
@@ -48,19 +48,19 @@ ZDEF_DECLED_STRUCT( __NEUZ_CLASS_EXPORT, nzNerveCom ){
 /*! \brief built-in types of nerves.
  *
  * nz_nerve_dense: all-to-all connection between neurons. Between ganglia of the same spatial shape, W of
- * the shape (neurons of dst, neurons of src) (or the transpose for a transposed nerve) is applied at
+ * the shape (neurons of dest, neurons of src) (or the transpose for a transposed nerve) is applied at
  * each spatial position. From a ganglion without spatial axes to a ganglion with spatial axes, the same
  * values are added at all spatial positions (broadcast). From a ganglion with spatial axes to a ganglion
- * without spatial axes, all elements are connected by W of the shape (neurons of dst, neurons of src,
+ * without spatial axes, all elements are connected by W of the shape (neurons of dest, neurons of src,
  * spatial axes of src...).
- * nz_nerve_conv: convolution along spatial axes by W of the shape (neurons of dst, neurons of src, kernel
+ * nz_nerve_conv: convolution along spatial axes by W of the shape (neurons of dest, neurons of src, kernel
  * sizes...) with strides and zero paddings.
  * nz_nerve_elem: one-to-one connection between neurons of ganglia of the same shape, which multiplies
  * the output of each neuron of the source by the weight of the neuron (W of the shape (neurons)) at all
  * spatial positions. The two ganglia have the same number of neurons, so that a neuron inserted to or
  * deleted from one of them is inserted to or deleted from the other.
  * nz_nerve_spread: all-to-all connection from a ganglion without spatial axes to a ganglion with spatial
- * axes by W of the shape (neurons of dst, neurons of src, spatial axes of dst...), which has different
+ * axes by W of the shape (neurons of dest, neurons of src, spatial axes of dest...), which has different
  * weights at each spatial position, namely, the transpose of a dense nerve from a ganglion with spatial
  * axes to a ganglion without spatial axes. It gives a bias at each spatial position (see
  * nzNetSetBiasSpatial()).
@@ -100,7 +100,7 @@ __NEUZ_EXPORT const nzNerveCom *nzNerveQuery(const char *name);
 ZDEF_DECLED_STRUCT( __NEUZ_CLASS_EXPORT, nzNerve ){
   Z_NAMED_CLASS;
   const nzNerveCom *com;
-  nzGanglion *src, *dst;
+  nzGanglion *src, *dest;
   int delay;
   nzSynapse *syn;
   bool transpose;
@@ -110,7 +110,7 @@ ZDEF_DECLED_STRUCT( __NEUZ_CLASS_EXPORT, nzNerve ){
   int *_conv_off;    /* pairs of offsets of source elements and weights of a convolution nerve */
   const double *_ym; /* outputs of the modulator used by the kernels of a modulated nerve */
   double *_gym;      /* adjoint of the outputs of the modulator (the null pointer if not propagated) */
-  void (* _forward)(const nzNerve *nerve, const double *ysrc, double *zdst);
+  void (* _forward)(const nzNerve *nerve, const double *ysrc, double *zdest);
   void (* _backward)(const nzNerve *nerve, const double *gz, const double *ysrc, double *gw, double *gysrc);
 };
 

@@ -43,14 +43,14 @@ void _nzNerveFree(nzNerve *nerve);
 #define _nzNerveWeightShape(nerve,rank,shape,capacity) (nerve)->com->shape( nerve, rank, shape, capacity )
 
 /* axis of the weights of a nerve that corresponds to the neurons of the destination or the source. */
-#define _nzNerveAxis(nerve,dst) (nerve)->com->axis( nerve, dst )
+#define _nzNerveAxis(nerve,dest) (nerve)->com->axis( nerve, dest )
 
 /* initialize weights of a synapse of a nerve. */
 #define _nzNerveInitWeight(nerve) (nerve)->com->init( nerve )
 
-/* kernels of nerves chosen by the type: zdst += W * ysrc, and gw += (d(W * ysrc)/dW)^T gz and
+/* kernels of nerves chosen by the type: zdest += W * ysrc, and gw += (d(W * ysrc)/dW)^T gz and
  * gysrc += (d(W * ysrc)/dysrc)^T gz (gw and gysrc can be the null pointers). */
-#define _nzNerveForward(nerve,ysrc,zdst)            (nerve)->_forward( nerve, ysrc, zdst )
+#define _nzNerveForward(nerve,ysrc,zdest)           (nerve)->_forward( nerve, ysrc, zdest )
 #define _nzNerveBackward(nerve,gz,ysrc,gw,gysrc)    (nerve)->_backward( nerve, gz, ysrc, gw, gysrc )
 
 /* the bias nerve of a ganglion. */

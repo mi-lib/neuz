@@ -164,7 +164,7 @@ static nzNerve *_nzNetFindCorrespondingNerve(const nzNet *net, const nzNerve *ne
     n = net->nerve[i];
     if( n->com == nerve->com && n->delay == nerve->delay &&
         strcmp( zName(n->src), zName(nerve->src) ) == 0 &&
-        strcmp( zName(n->dst), zName(nerve->dst) ) == 0 ) return n;
+        strcmp( zName(n->dest), zName(nerve->dest) ) == 0 ) return n;
   }
   return NULL;
 }
@@ -180,7 +180,7 @@ static int _nzNetSynapseIndex(const nzNet *net, const nzSynapse *syn)
 }
 
 /* copy weights of synapses from a network to another. */
-int nzNetCopySynapse(nzNet *dest, const nzNet *src)
+int nzNetCopySynapse(const nzNet *src, nzNet *dest)
 {
   nzSynapse **map;
   nzNerve *nerve, *n;
@@ -196,11 +196,11 @@ int nzNetCopySynapse(nzNet *dest, const nzNet *src)
     if( !( n = _nzNetFindCorrespondingNerve( src, nerve ) ) ) continue;
     k = _nzNetSynapseIndex( dest, nerve->syn );
     if( !zTensorSizeIs( nerve->syn->w, n->syn->w->rank, n->syn->w->size ) ){
-      ZRUNERROR( NZ_ERR_COPY_SHAPE, zName(nerve->dst), zName(nerve->src) );
+      ZRUNERROR( NZ_ERR_COPY_SHAPE, zName(nerve->dest), zName(nerve->src) );
       goto FAILURE;
     }
     if( map[k] && map[k] != n->syn ){
-      ZRUNERROR( NZ_ERR_COPY_AMBIGUOUS, zName(nerve->dst), zName(nerve->src) );
+      ZRUNERROR( NZ_ERR_COPY_AMBIGUOUS, zName(nerve->dest), zName(nerve->src) );
       goto FAILURE;
     }
     map[k] = n->syn;
@@ -558,15 +558,15 @@ bool _nzNetAddSynapse(nzNet *net, nzSynapse *syn)
 }
 
 /* add a nerve without preparing the network. */
-nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname)
+nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src, nzGanglion *dest, nzGanglion *mod, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname)
 {
   nzNerve *nerve;
   int rank, *shape = NULL, *capacity = NULL, i, nsp;
   bool newsyn = false;
 
   if( _nzNetIsLocked( net, "adding a nerve" ) ) return NULL;
-  if( dst->type != NZ_GANGLION_NORMAL ){
-    ZRUNERROR( NZ_ERR_NERVE_TO_SOURCE, zName(dst) );
+  if( dest->type != NZ_GANGLION_NORMAL ){
+    ZRUNERROR( NZ_ERR_NERVE_TO_SOURCE, zName(dest) );
     return NULL;
   }
   if( delay < 0 ){
@@ -591,13 +591,13 @@ nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src
   }
   nerve->com = com;
   nerve->src = src;
-  nerve->dst = dst;
+  nerve->dest = dest;
   nerve->delay = delay;
   nerve->mod = mod;
   nerve->transpose = com == &nz_nerve_dense || com == &nz_nerve_mod ? transpose : false;
   nsp = src->z->rank - 1;
   /* the weights have at most two axes of neurons and the spatial axes of either ganglion */
-  if( !( shape = zAlloc( int, zMax(src->z->rank,dst->z->rank)+1 ) ) || !( capacity = zAlloc( int, zMax(src->z->rank,dst->z->rank)+1 ) ) ){
+  if( !( shape = zAlloc( int, zMax(src->z->rank,dest->z->rank)+1 ) ) || !( capacity = zAlloc( int, zMax(src->z->rank,dest->z->rank)+1 ) ) ){
     ZALLOCERROR();
     goto FAILURE;
   }
@@ -639,7 +639,7 @@ nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src
     _nzNerveInitWeight( nerve );
   }
   if( !_nzPtrArrayAdd( (void ***)&net->nerve, &net->nerve_num, nerve ) ) goto FAILURE;
-  if( !_nzPtrArrayAdd( (void ***)&dst->_in, &dst->_in_num, nerve ) ){
+  if( !_nzPtrArrayAdd( (void ***)&dest->_in, &dest->_in_num, nerve ) ){
     _nzPtrArrayRemove( (void **)net->nerve, &net->nerve_num, nerve );
     goto FAILURE;
   }
@@ -683,15 +683,15 @@ nzGanglion *nzNetAddGanglionConv(nzNet *net, const char *name, int n, nzGanglion
 }
 
 /* add a dense nerve. */
-nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname)
+nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dest, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname)
 {
   nzNerve *nerve;
 
   if( src->type == NZ_GANGLION_CONST ){
-    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dst) );
+    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dest) );
     return NULL;
   }
-  if( !( nerve = _nzNetConnectGanglia( net, &nz_nerve_dense, src, dst, NULL, delay, NULL, NULL, NULL, syn, transpose, name, synname ) ) ) return NULL;
+  if( !( nerve = _nzNetConnectGanglia( net, &nz_nerve_dense, src, dest, NULL, delay, NULL, NULL, NULL, syn, transpose, name, synname ) ) ) return NULL;
   if( !_nzNetPrepare( net ) ){
     nzNetDeleteNerve( net, nerve );
     return NULL;
@@ -700,15 +700,15 @@ nzNerve *nzNetConnectGanglia(nzNet *net, nzGanglion *src, nzGanglion *dst, int d
 }
 
 /* add a convolution nerve. */
-nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname)
+nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dest, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, const char *name, const char *synname)
 {
   nzNerve *nerve;
 
   if( src->type == NZ_GANGLION_CONST ){
-    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dst) );
+    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dest) );
     return NULL;
   }
-  if( !( nerve = _nzNetConnectGanglia( net, &nz_nerve_conv, src, dst, NULL, delay, ksize, stride, pad, syn, false, name, synname ) ) ) return NULL;
+  if( !( nerve = _nzNetConnectGanglia( net, &nz_nerve_conv, src, dest, NULL, delay, ksize, stride, pad, syn, false, name, synname ) ) ) return NULL;
   if( !_nzNetPrepare( net ) ){
     nzNetDeleteNerve( net, nerve );
     return NULL;
@@ -717,15 +717,15 @@ nzNerve *nzNetConnectGangliaConv(nzNet *net, nzGanglion *src, nzGanglion *dst, i
 }
 
 /* add a one-to-one nerve. */
-nzNerve *nzNetConnectGangliaElem(nzNet *net, nzGanglion *src, nzGanglion *dst, int delay, nzSynapse *syn, const char *name, const char *synname)
+nzNerve *nzNetConnectGangliaElem(nzNet *net, nzGanglion *src, nzGanglion *dest, int delay, nzSynapse *syn, const char *name, const char *synname)
 {
   nzNerve *nerve;
 
   if( src->type == NZ_GANGLION_CONST ){
-    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dst) );
+    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dest) );
     return NULL;
   }
-  if( !( nerve = _nzNetConnectGanglia( net, &nz_nerve_elem, src, dst, NULL, delay, NULL, NULL, NULL, syn, false, name, synname ) ) ) return NULL;
+  if( !( nerve = _nzNetConnectGanglia( net, &nz_nerve_elem, src, dest, NULL, delay, NULL, NULL, NULL, syn, false, name, synname ) ) ) return NULL;
   if( !_nzNetPrepare( net ) ){
     nzNetDeleteNerve( net, nerve );
     return NULL;
@@ -740,22 +740,22 @@ bool _nzNetIsWritable(const nzNet *net)
 
   for( i=0; i<net->nerve_num; i++ )
     if( net->nerve[i]->mod ){
-      ZRUNERROR( NZ_ERR_MOD_IO, zName(net->nerve[i]->dst), zName(net->nerve[i]->src) );
+      ZRUNERROR( NZ_ERR_MOD_IO, zName(net->nerve[i]->dest), zName(net->nerve[i]->src) );
       return false;
     }
   return true;
 }
 
 /* add a modulated nerve. */
-nzNerve *nzNetConnectGangliaMod(nzNet *net, nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname)
+nzNerve *nzNetConnectGangliaMod(nzNet *net, nzGanglion *src, nzGanglion *dest, nzGanglion *mod, int delay, nzSynapse *syn, bool transpose, const char *name, const char *synname)
 {
   nzNerve *nerve;
 
   if( src->type == NZ_GANGLION_CONST || ( mod && mod->type == NZ_GANGLION_CONST ) ){
-    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dst) );
+    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(dest) );
     return NULL;
   }
-  if( !( nerve = _nzNetConnectGanglia( net, &nz_nerve_mod, src, dst, mod, delay, NULL, NULL, NULL, syn, transpose, name, synname ) ) ) return NULL;
+  if( !( nerve = _nzNetConnectGanglia( net, &nz_nerve_mod, src, dest, mod, delay, NULL, NULL, NULL, syn, transpose, name, synname ) ) ) return NULL;
   if( !_nzNetPrepare( net ) ){
     nzNetDeleteNerve( net, nerve );
     return NULL;
@@ -771,7 +771,7 @@ bool nzNetDeleteNerve(nzNet *net, nzNerve *nerve)
   if( _nzNetIsLocked( net, "deleting a nerve" ) ) return false;
   syn = nerve->syn;
   _nzPtrArrayRemove( (void **)net->nerve, &net->nerve_num, nerve );
-  _nzPtrArrayRemove( (void **)nerve->dst->_in, &nerve->dst->_in_num, nerve );
+  _nzPtrArrayRemove( (void **)nerve->dest->_in, &nerve->dest->_in_num, nerve );
   _nzNerveFree( nerve );
   if( --syn->_ref <= 0 ){
     _nzPtrArrayRemove( (void **)net->synapse, &net->synapse_num, syn );
@@ -792,7 +792,7 @@ bool nzNetDeleteGanglion(nzNet *net, nzGanglion *g)
     return false;
   }
   for( i=0; i<net->nerve_num; i++ )
-    if( ( net->nerve[i]->src == g || net->nerve[i]->dst == g || net->nerve[i]->mod == g ) && !_nzNerveIsBias( net->nerve[i] ) ){
+    if( ( net->nerve[i]->src == g || net->nerve[i]->dest == g || net->nerve[i]->mod == g ) && !_nzNerveIsBias( net->nerve[i] ) ){
       ZRUNERROR( NZ_ERR_GANGLION_IN_USE, zName(g) );
       return false;
     }
@@ -847,7 +847,7 @@ bool nzNetSetTrainType(nzNet *net, int type)
 
 /* determine the order of evaluation of ganglia. */
 /* a modulator is used without delay, so that it precedes the destination of a modulated nerve. */
-#define _nzNerveModIsEdge(nerve) ( (nerve)->mod && _nzGanglionIsStatic( (nerve)->mod ) && _nzGanglionIsStatic( (nerve)->dst ) )
+#define _nzNerveModIsEdge(nerve) ( (nerve)->mod && _nzGanglionIsStatic( (nerve)->mod ) && _nzGanglionIsStatic( (nerve)->dest ) )
 
 /* Source ganglia and ganglia with dynamics come first, since their outputs are known at the beginning of
  * a step. The other ganglia are sorted topologically along nerves without delay (Kahn's algorithm). */
@@ -870,19 +870,19 @@ static bool _nzNetSortGanglia(nzNet *net)
     if( !_nzGanglionIsStatic( net->ganglion[i] ) ) order[n++] = net->ganglion[i];
   }
   for( i=0; i<net->nerve_num; i++ ){
-    if( net->nerve[i]->delay == 0 && _nzGanglionIsStatic( net->nerve[i]->src ) && _nzGanglionIsStatic( net->nerve[i]->dst ) )
-      indeg[net->nerve[i]->dst->_order]++;
-    if( _nzNerveModIsEdge( net->nerve[i] ) ) indeg[net->nerve[i]->dst->_order]++;
+    if( net->nerve[i]->delay == 0 && _nzGanglionIsStatic( net->nerve[i]->src ) && _nzGanglionIsStatic( net->nerve[i]->dest ) )
+      indeg[net->nerve[i]->dest->_order]++;
+    if( _nzNerveModIsEdge( net->nerve[i] ) ) indeg[net->nerve[i]->dest->_order]++;
   }
   for( i=0; i<net->ganglion_num; i++ )
     if( _nzGanglionIsStatic( net->ganglion[i] ) && indeg[i] == 0 ) order[n++] = net->ganglion[i];
   for( head=0; head<n; head++ ){
     if( !_nzGanglionIsStatic( order[head] ) ) continue;
     for( j=0; j<net->nerve_num; j++ ){
-      if( net->nerve[j]->src == order[head] && net->nerve[j]->delay == 0 && _nzGanglionIsStatic( net->nerve[j]->dst ) )
-        if( --indeg[net->nerve[j]->dst->_order] == 0 ) order[n++] = net->nerve[j]->dst;
+      if( net->nerve[j]->src == order[head] && net->nerve[j]->delay == 0 && _nzGanglionIsStatic( net->nerve[j]->dest ) )
+        if( --indeg[net->nerve[j]->dest->_order] == 0 ) order[n++] = net->nerve[j]->dest;
       if( net->nerve[j]->mod == order[head] && _nzNerveModIsEdge( net->nerve[j] ) )
-        if( --indeg[net->nerve[j]->dst->_order] == 0 ) order[n++] = net->nerve[j]->dst;
+        if( --indeg[net->nerve[j]->dest->_order] == 0 ) order[n++] = net->nerve[j]->dest;
     }
   }
   if( n < net->ganglion_num ){

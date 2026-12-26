@@ -10,7 +10,7 @@
 /* names of synapses in files
  * ********************************************************** */
 
-/* the base of the name of an unnamed synapse in a file: "dst<-src" of the first nerve that refers it.
+/* the base of the name of an unnamed synapse in a file: "dest<-src" of the first nerve that refers it.
  * Only the nerves selected by nsel are referred, if nsel is not the null pointer. */
 static bool _nzSynapseFileBase(const nzNet *net, const bool *nsel, const nzSynapse *syn, char *buf, size_t size)
 {
@@ -18,7 +18,7 @@ static bool _nzSynapseFileBase(const nzNet *net, const bool *nsel, const nzSynap
 
   for( i=0; i<net->nerve_num; i++ )
     if( ( !nsel || nsel[i] ) && net->nerve[i]->syn == syn ){
-      zStrCopy( buf, zName(net->nerve[i]->dst), size );
+      zStrCopy( buf, zName(net->nerve[i]->dest), size );
       zStrCat( buf, "<-", size );
       zStrCat( buf, zName(net->nerve[i]->src), size );
       return true;
@@ -28,7 +28,7 @@ static bool _nzSynapseFileBase(const nzNet *net, const bool *nsel, const nzSynap
 }
 
 /* the name of a synapse in a file. */
-/* A named synapse keeps its name. An unnamed synapse is named "dst<-src" after the first nerve that refers
+/* A named synapse keeps its name. An unnamed synapse is named "dest<-src" after the first nerve that refers
  * it, followed by "#index" if the name is not unique. The name exists only in the file. If nsel and ssel
  * are not the null pointers, only the nerves and the synapses selected by them are written in the file,
  * and the name is the one in the network that consists of them. */
@@ -128,7 +128,7 @@ typedef struct{
   nzGanglion *g;
   nzSynapse *syn;
   nzNerve *nerve;
-  nzGanglion *src, *dst;
+  nzGanglion *src, *dest;
   const nzNerveCom *ncom; /* the null pointer if unspecified */
   int delay;
   bool transpose;
@@ -169,7 +169,7 @@ static void _nzZTKDataReset(_nzZTKData *data)
   data->g = NULL;
   data->syn = NULL;
   data->nerve = NULL;
-  data->src = data->dst = NULL;
+  data->src = data->dest = NULL;
   data->ncom = NULL;
 }
 
@@ -971,7 +971,7 @@ static void *_nzNerveFromFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   return obj;
 }
 static void *_nzNerveToFromZTK(void *obj, int i, void *arg, ZTK *ztk){
-  if( !( _nzZTKDataPtr(obj)->dst = nzNetFindGanglion( _nzZTKNet(obj), ZTKVal(ztk) ) ) ){
+  if( !( _nzZTKDataPtr(obj)->dest = nzNetFindGanglion( _nzZTKNet(obj), ZTKVal(ztk) ) ) ){
     ZRUNERROR( NZ_ERR_GANGLION_NOT_FOUND, ZTKVal(ztk) );
     return NULL;
   }
@@ -1012,7 +1012,7 @@ static bool _nzNerveFromFPrintZTK(FILE *fp, int i, const void *obj){
   return true;
 }
 static bool _nzNerveToFPrintZTK(FILE *fp, int i, const void *obj){
-  fprintf( fp, "%s\n", zName(_nzZTKNerve(obj)->dst) );
+  fprintf( fp, "%s\n", zName(_nzZTKNerve(obj)->dest) );
   return true;
 }
 /* the type is printed except for a dense or a convolution nerve, which is told by the kernel sizes. */
@@ -1064,13 +1064,13 @@ static const ZTKPrp __ztk_prp_neuz_nerve[] = {
 };
 
 /* find a nerve by name, or by the source, the destination and the delay. */
-static nzNerve *_nzNetFindNerveZTK(const nzNet *net, const char *name, const nzGanglion *src, const nzGanglion *dst, int delay)
+static nzNerve *_nzNetFindNerveZTK(const nzNet *net, const char *name, const nzGanglion *src, const nzGanglion *dest, int delay)
 {
   int i;
 
   if( name ) return nzNetFindNerve( net, name );
   for( i=0; i<net->nerve_num; i++ )
-    if( !zNamePtr(net->nerve[i]) && net->nerve[i]->src == src && net->nerve[i]->dst == dst && net->nerve[i]->delay == delay )
+    if( !zNamePtr(net->nerve[i]) && net->nerve[i]->src == src && net->nerve[i]->dest == dest && net->nerve[i]->delay == delay )
       return net->nerve[i];
   return NULL;
 }
@@ -1086,7 +1086,7 @@ static bool _nzNerveConvPrmZTK(_nzZTKData *data, int nsp)
   }
   if( data->nksize != nsp ||
       ( data->stride && data->nstride != nsp ) || ( data->pad && data->npad != nsp ) ){
-    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_NERVE_KERNEL, zName(data->dst) );
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_NERVE_KERNEL, zName(data->dest) );
     return false;
   }
   if( !data->stride ){
@@ -1113,32 +1113,32 @@ static void *_nzNerveTagFromZTK(void *obj, int i, void *arg, ZTK *ztk){
   _nzZTKDataReset( data );
   if( !__nzZTKEvalKey( data, ztk, __ztk_prp_neuz_nerve ) ) return NULL;
   name = data->named ? data->name : NULL;
-  if( !data->src || !data->dst ){
+  if( !data->src || !data->dest ){
     ZRUNERROR( NZ_ERR_ZTK_KEY, data->src ? ZTK_KEY_NEUZ_NERVE_TO : ZTK_KEY_NEUZ_NERVE_FROM, ZTK_TAG_NEUZ_NERVE );
     return NULL;
   }
   if( data->src->type == NZ_GANGLION_CONST ){
-    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(data->dst) );
+    ZRUNERROR( NZ_ERR_NERVE_FROM_BIAS, zName(data->dest) );
     return NULL;
   }
   /* the type is a convolution if the kernel sizes are given, or dense otherwise, by default */
   if( !data->ncom ) data->ncom = data->ksize ? &nz_nerve_conv : &nz_nerve_dense;
   if( ( data->ncom == &nz_nerve_conv ) != ( data->ksize != NULL ) ){
-    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_NERVE_KERNEL, zName(data->dst) );
+    ZRUNERROR( NZ_ERR_ZTK_KEY, ZTK_KEY_NEUZ_NERVE_KERNEL, zName(data->dest) );
     return NULL;
   }
   if( data->synname[0] ) syn = _nzNetFindSynapseFile( data->net, data->synname );
-  if( ( nerve = _nzNetFindNerveZTK( data->net, name, data->src, data->dst, data->delay ) ) ){ /* override */
-    if( nerve->src != data->src || nerve->dst != data->dst || nerve->delay != data->delay ||
+  if( ( nerve = _nzNetFindNerveZTK( data->net, name, data->src, data->dest, data->delay ) ) ){ /* override */
+    if( nerve->src != data->src || nerve->dest != data->dest || nerve->delay != data->delay ||
         nerve->com != data->ncom || ( data->synname[0] && nerve->syn != syn ) ){
-      ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, name ? name : zName(data->dst) );
+      ZRUNERROR( NZ_ERR_ZTK_OVERRIDE, name ? name : zName(data->dest) );
       return NULL;
     }
     return obj;
   }
   if( data->ksize && !_nzNerveConvPrmZTK( data, data->src->z->rank - 1 ) ) return NULL;
   return _nzNetConnectGanglia( data->net, data->ncom,
-    data->src, data->dst, NULL, data->delay, data->ksize, data->stride, data->pad,
+    data->src, data->dest, NULL, data->delay, data->ksize, data->stride, data->pad,
     syn, data->transpose, name, !syn && data->synname[0] ? data->synname : NULL ) ? obj : NULL;
 }
 
@@ -1211,7 +1211,7 @@ static bool _nzNetFitSynapseCapacity(nzNet *net)
     ad = _nzNerveAxis( nerve, true );
     as = _nzNerveAxis( nerve, false );
     for( j=0; j<4; j++ )
-      if( t[j] && ( !zTensorReserve( t[j], ad, nzGanglionNeuronCapacity(nerve->dst) ) ||
+      if( t[j] && ( !zTensorReserve( t[j], ad, nzGanglionNeuronCapacity(nerve->dest) ) ||
                     !zTensorReserve( t[j], as, nzGanglionNeuronCapacity(nerve->src) ) ) ) return false;
   }
   return true;

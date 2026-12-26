@@ -35,7 +35,7 @@ nzGanglion *_nzNetAddGanglion(nzNet *net, const char *name, int type, int n, int
 /* check if a network can be written to a file (modulated nerves are not supported yet). */
 bool _nzNetIsWritable(const nzNet *net);
 
-nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src, nzGanglion *dst, nzGanglion *mod, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname);
+nzNerve *_nzNetConnectGanglia(nzNet *net, const nzNerveCom *com, nzGanglion *src, nzGanglion *dest, nzGanglion *mod, int delay, const int ksize[], const int stride[], const int pad[], nzSynapse *syn, bool transpose, const char *name, const char *synname);
 nzNerve *_nzNetAddBias(nzNet *net, nzGanglion *g, bool spatial, const char *synname);
 bool _nzNetAddSynapse(nzNet *net, nzSynapse *syn);
 
